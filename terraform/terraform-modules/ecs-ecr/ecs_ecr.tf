@@ -39,61 +39,145 @@ resource "local_file" "deploy_ecr_images_script_file" {
 }
 
 #------------------------------------
-# EFS Volumes
+# S3 Files volumes (replaces EFS)
 #------------------------------------
-
-# Terraform script to create a EFS file system to be used for file exchange between containers
-
-resource "aws_efs_file_system" "nucleus_efs" {
-  count = length(var.pds_node_names)
-
-  creation_token  = "pds-nucleus-efs-${var.pds_node_names[count.index]}"
-  encrypted       = true
-  throughput_mode = "elastic"
-  tags = merge(var.tags, {
-    Name = "pds-nucleus-efs-${var.pds_node_names[count.index]}"
-  })
+#
+# See docs/design/remove-efs-use-s3-directly.md for the full story. Short
+# version: `s3files_volume_configuration` is backed by a real, separate
+# AWS service called "S3 Files" (confirmed via `aws s3files help`: "makes
+# S3 buckets accessible as high-performance file systems powered by EFS")
+# -- NOT a direct FUSE-style mount of an arbitrary bucket. It wraps an
+# *existing* bucket (the `bucket` arg on aws_s3files_file_system below) in
+# an EFS-like file system/mount-target/access-point resource model, over
+# NFS. Confirmed end-to-end against this account: real read+write access
+# to an existing bucket's objects via an ECS task.
+#
+# This is used as a 1:1 replacement for EFS's old role: one S3 Files file
+# system per node, backed by that node's existing *config* bucket (not a
+# new bucket), mounted at the same "/mnt/data/" path every task already
+# uses. This keeps every entrypoint.sh, the Lambda's path generation, and
+# the DAG completely unchanged -- only the storage backing the "pds-data"
+# volume changes, from EFS to a real S3-backed file system. (The staging
+# bucket is deliberately NOT mounted -- s3-to-efs-copy keeps reading it via
+# plain `aws s3 cp`, same as before; mounting it was considered but
+# dropped because it already has an `s3:ObjectCreated:*` notification
+# feeding the product-completion-checker pipeline, and funpack's
+# decompressed output landing there as a new object would risk confusing
+# that pipeline. Writing decompressed output into the config bucket mount,
+# as today's entrypoint.sh already does, has no such consumer watching it.)
+locals {
+  pds_nucleus_config_bucket_names = [
+    for node in var.pds_node_names :
+    "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_config_bucket_name_postfix}"
+  ]
 }
 
-resource "aws_efs_mount_target" "pds_nucleus_efs_mount_target_0" {
+# Dedicated role the S3 Files *service* assumes to read/write the config
+# bucket on behalf of each file system below -- separate from the ECS task
+# roles, which authorize via the file system's resource policy instead
+# (see aws_s3files_file_system_policy below). Confirmed via trial: the
+# correct trust principal is "elasticfilesystem.amazonaws.com" (S3 Files
+# is EFS-backed under the hood), not "s3files.amazonaws.com".
+data "aws_iam_policy_document" "s3files_access_role_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["elasticfilesystem.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
+}
+
+data "aws_iam_policy_document" "s3files_access_role_policy" {
   count = length(var.pds_node_names)
 
-  file_system_id  = aws_efs_file_system.nucleus_efs[count.index].id
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:ListBucket",
+      "s3:GetBucketLocation",
+    ]
+    resources = [
+      "arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}",
+      "arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}/*",
+    ]
+  }
+}
+
+resource "aws_iam_role" "s3files_access_role" {
+  count = length(var.pds_node_names)
+
+  name                 = "pds-nucleus-s3files-access-role-${var.pds_node_names[count.index]}"
+  assume_role_policy   = data.aws_iam_policy_document.s3files_access_role_assume_role.json
+  permissions_boundary = data.aws_iam_policy.mcp_operator_policy.arn
+
+  inline_policy {
+    name   = "pds-nucleus-s3files-access-policy"
+    policy = data.aws_iam_policy_document.s3files_access_role_policy[count.index].json
+  }
+
+  tags = var.tags
+}
+
+resource "aws_s3files_file_system" "pds_data" {
+  count    = length(var.pds_node_names)
+  bucket   = "arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}"
+  role_arn = aws_iam_role.s3files_access_role[count.index].arn
+
+  tags = var.tags
+}
+
+resource "aws_s3files_mount_target" "pds_data_0" {
+  count           = length(var.pds_node_names)
+  file_system_id  = aws_s3files_file_system.pds_data[count.index].id
   subnet_id       = var.subnet_ids[0]
   security_groups = [var.nucleus_security_group_id]
 }
 
-resource "aws_efs_mount_target" "pds_nucleus_efs_mount_target_1" {
-  count = length(var.pds_node_names)
-
-  file_system_id  = aws_efs_file_system.nucleus_efs[count.index].id
+resource "aws_s3files_mount_target" "pds_data_1" {
+  count           = length(var.pds_node_names)
+  file_system_id  = aws_s3files_file_system.pds_data[count.index].id
   subnet_id       = var.subnet_ids[1]
   security_groups = [var.nucleus_security_group_id]
 }
 
-resource "aws_efs_access_point" "pds-data" {
-
+# Resource policy on the file system itself: grants the ECS task roles
+# that actually mount it (both the regular task role used by
+# config-init/s3-to-efs-copy/validate, and the harvest-specific task role)
+# permission to mount, write, and delete. There's no separate "s3files:*"
+# IAM action needed on the task roles' own identity policies -- this
+# resource policy is the sole authorization mechanism, confirmed via the
+# test task.
+data "aws_iam_policy_document" "s3files_file_system_policy" {
   count = length(var.pds_node_names)
 
-  file_system_id = aws_efs_file_system.nucleus_efs[count.index].id
-
-  root_directory {
-    path = "/pds-data"
-
-    creation_info {
-      owner_gid   = 1000
-      owner_uid   = 1000
-      permissions = 0755
+  statement {
+    effect = "Allow"
+    principals {
+      type = "AWS"
+      identifiers = [
+        var.pds_nucleus_ecs_task_role_arns[count.index],
+        var.pds_nucleus_harvest_ecs_task_role_arns[count.index],
+      ]
     }
+    actions = [
+      "s3files:ClientMount",
+      "s3files:ClientWrite",
+      "s3files:ClientRootAccess",
+    ]
+    resources = [aws_s3files_file_system.pds_data[count.index].arn]
   }
-
-
-  tags = merge(var.tags, {
-    Name = "PDS Data access point"
-  })
 }
 
-
+resource "aws_s3files_file_system_policy" "pds_data" {
+  count          = length(var.pds_node_names)
+  file_system_id = aws_s3files_file_system.pds_data[count.index].id
+  policy         = data.aws_iam_policy_document.s3files_file_system_policy[count.index].json
+}
 
 #------------------------------------
 # ECR Repositories
@@ -199,16 +283,11 @@ resource "aws_ecs_task_definition" "pds-registry-loader-harvest" {
   volume {
     name = "pds-data"
 
-    efs_volume_configuration {
-      file_system_id     = aws_efs_file_system.nucleus_efs[count.index].id
-      transit_encryption = "ENABLED"
-      authorization_config {
-        access_point_id = aws_efs_access_point.pds-data[count.index].id
-        iam             = "ENABLED"
-      }
+    s3files_volume_configuration {
+      file_system_arn = aws_s3files_file_system.pds_data[count.index].arn
+      root_directory  = "/"
     }
   }
-
 
   container_definitions = data.template_file.pds-registry-loader-harvest-containers-json-template[count.index].rendered
   task_role_arn         = var.pds_nucleus_harvest_ecs_task_role_arns[count.index]
@@ -216,8 +295,12 @@ resource "aws_ecs_task_definition" "pds-registry-loader-harvest" {
 
   tags = var.tags
 
-  depends_on = [data.template_file.pds-validate-containers-json-template]
-
+  depends_on = [
+    data.template_file.pds-registry-loader-harvest-containers-json-template,
+    aws_s3files_mount_target.pds_data_0,
+    aws_s3files_mount_target.pds_data_1,
+    aws_s3files_file_system_policy.pds_data,
+  ]
 }
 
 
@@ -259,13 +342,9 @@ resource "aws_ecs_task_definition" "pds-validate-task-definition" {
   volume {
     name = "pds-data"
 
-    efs_volume_configuration {
-      file_system_id     = aws_efs_file_system.nucleus_efs[count.index].id
-      transit_encryption = "ENABLED"
-      authorization_config {
-        access_point_id = aws_efs_access_point.pds-data[count.index].id
-        iam             = "ENABLED"
-      }
+    s3files_volume_configuration {
+      file_system_arn = aws_s3files_file_system.pds_data[count.index].arn
+      root_directory  = "/"
     }
   }
 
@@ -275,7 +354,12 @@ resource "aws_ecs_task_definition" "pds-validate-task-definition" {
 
   tags = var.tags
 
-  depends_on = [data.template_file.pds-validate-containers-json-template]
+  depends_on = [
+    data.template_file.pds-validate-containers-json-template,
+    aws_s3files_mount_target.pds_data_0,
+    aws_s3files_mount_target.pds_data_1,
+    aws_s3files_file_system_policy.pds_data,
+  ]
 }
 
 
@@ -343,13 +427,9 @@ resource "aws_ecs_task_definition" "pds-nucleus-config-init-task-definition" {
   volume {
     name = "pds-data"
 
-    efs_volume_configuration {
-      file_system_id     = aws_efs_file_system.nucleus_efs[count.index].id
-      transit_encryption = "ENABLED"
-      authorization_config {
-        access_point_id = aws_efs_access_point.pds-data[count.index].id
-        iam             = "ENABLED"
-      }
+    s3files_volume_configuration {
+      file_system_arn = aws_s3files_file_system.pds_data[count.index].arn
+      root_directory  = "/"
     }
   }
 
@@ -359,7 +439,12 @@ resource "aws_ecs_task_definition" "pds-nucleus-config-init-task-definition" {
 
   tags = var.tags
 
-  depends_on = [data.template_file.pds-nucleus-config-init-containers-json-template]
+  depends_on = [
+    data.template_file.pds-nucleus-config-init-containers-json-template,
+    aws_s3files_mount_target.pds_data_0,
+    aws_s3files_mount_target.pds_data_1,
+    aws_s3files_file_system_policy.pds_data,
+  ]
 }
 
 
@@ -394,13 +479,9 @@ resource "aws_ecs_task_definition" "pds-nucleus-s3-to-efs-copy-task-definition" 
   volume {
     name = "pds-data"
 
-    efs_volume_configuration {
-      file_system_id     = aws_efs_file_system.nucleus_efs[count.index].id
-      transit_encryption = "ENABLED"
-      authorization_config {
-        access_point_id = aws_efs_access_point.pds-data[count.index].id
-        iam             = "ENABLED"
-      }
+    s3files_volume_configuration {
+      file_system_arn = aws_s3files_file_system.pds_data[count.index].arn
+      root_directory  = "/"
     }
   }
 
@@ -410,7 +491,12 @@ resource "aws_ecs_task_definition" "pds-nucleus-s3-to-efs-copy-task-definition" 
 
   tags = var.tags
 
-  depends_on = [data.template_file.pds-nucleus-s3-to-efs-copy-containers-json-template]
+  depends_on = [
+    data.template_file.pds-nucleus-s3-to-efs-copy-containers-json-template,
+    aws_s3files_mount_target.pds_data_0,
+    aws_s3files_mount_target.pds_data_1,
+    aws_s3files_file_system_policy.pds_data,
+  ]
 }
 
 
@@ -462,6 +548,21 @@ resource "aws_ecs_task_definition" "pds-nucleus-s3-backlog-processor-task-defini
 
 
 
+# Detects images missing from ECR (e.g. pruned after a scan finding) so
+# null_resource.deploy_ecr_images below rebuilds/re-pushes them even when
+# none of its file-hash triggers changed. See check-ecr-images.sh.
+data "external" "ecr_image_check" {
+  program = ["bash", "${path.module}/docker/check-ecr-images.sh", var.region]
+
+  depends_on = [
+    aws_ecr_repository.pds_nucleus_config_init,
+    aws_ecr_repository.pds_nucleus_s3_to_efs_copy,
+    aws_ecr_repository.pds_registry_loader_harvest,
+    aws_ecr_repository.pds_validate,
+    aws_ecr_repository.pds_nucleus_tools_java,
+  ]
+}
+
 # Deploy ECR images
 resource "null_resource" "deploy_ecr_images" {
   triggers = {
@@ -470,13 +571,22 @@ resource "null_resource" "deploy_ecr_images" {
     config_init_hash               = filemd5("terraform-modules/ecs-ecr/docker/config-init/entrypoint.sh")
     config_init_dockerfile_hash    = filemd5("terraform-modules/ecs-ecr/docker/config-init/Dockerfile")
     deploy_script_hash             = filemd5("terraform-modules/ecs-ecr/docker/template-deploy-ecr-images.sh")
+
+    # Any of these flipping to/from "missing" (or changing digest) means
+    # at least one expected image isn't sitting in its repo anymore --
+    # rebuild/push everything again, same as a file-hash change would.
+    config_init_image_check             = data.external.ecr_image_check.result.pds_nucleus_config_init
+    s3_to_efs_copy_image_check          = data.external.ecr_image_check.result.pds_nucleus_s3_to_efs_copy
+    registry_loader_harvest_image_check = data.external.ecr_image_check.result.pds_registry_loader_harvest
+    validate_image_check                = data.external.ecr_image_check.result.pds_validate
+    tools_java_image_check              = data.external.ecr_image_check.result.pds_nucleus_tools_java
   }
 
   provisioner "local-exec" {
     command = "./terraform-modules/ecs-ecr/docker/deploy-ecr-images.sh"
   }
 
-  depends_on = [local_file.deploy_ecr_images_script_file]
+  depends_on = [local_file.deploy_ecr_images_script_file, data.external.ecr_image_check]
 }
 
 output "pds_nucleus_ecs_cluster_name" {

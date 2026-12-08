@@ -110,13 +110,13 @@ variable "pds_nucleus_ecs_task_execution_role_arn" {
 }
 
 variable "subnet_ids" {
-  description = "Subnet IDs"
+  description = "Subnet IDs. Used to place aws_s3files_mount_target resources (the S3 Files file system's network access points), same role subnet_ids played for EFS mount targets before -- see docs/design/remove-efs-use-s3-directly.md."
   type        = list(string)
   sensitive   = true
 }
 
 variable "nucleus_security_group_id" {
-  description = "PDS Nucleus Security Group ID"
+  description = "PDS Nucleus Security Group ID. Attached to aws_s3files_mount_target resources so ECS tasks (already in this security group) can reach the S3 Files mount target over NFS (port 2049) -- same role this security group played for EFS mount targets before -- see docs/design/remove-efs-use-s3-directly.md."
   type        = string
   sensitive   = true
 }
@@ -137,4 +137,10 @@ variable "pds_validate_version" {
   description = "Docker image version tag for nasapds/validate"
   type        = string
   default     = "latest"
+}
+
+variable "pds_nucleus_config_bucket_name_postfix" {
+  type        = string
+  description = "Postfix of each PDS node's S3 config bucket name (same postfix passed to the product-copy-completion-checker module). This bucket is wrapped in an aws_s3files_file_system and mounted as the \"pds-data\" ECS volume shared by config-init/s3-to-efs-copy/validate/harvest, replacing EFS -- see docs/design/remove-efs-use-s3-directly.md."
+  sensitive   = true
 }

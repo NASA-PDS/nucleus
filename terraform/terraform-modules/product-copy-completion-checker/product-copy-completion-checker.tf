@@ -186,6 +186,21 @@ resource "aws_s3_bucket" "pds_nucleus_s3_config_bucket" {
   tags = var.tags
 }
 
+# Required for this bucket to be wrapped in an aws_s3files_file_system
+# (see ecs_ecr.tf's aws_s3files_file_system.pds_data, which replaces EFS
+# as the "pds-data" ECS volume's backing store) -- CreateFileSystem
+# rejects a bucket with versioning "Suspended" or never enabled with
+# "Your bucket must have versioning enabled to create a file system."
+# See docs/design/remove-efs-use-s3-directly.md.
+resource "aws_s3_bucket_versioning" "pds_nucleus_s3_config_bucket" {
+  count  = length(var.pds_node_names)
+  bucket = aws_s3_bucket.pds_nucleus_s3_config_bucket[count.index].id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
 # This data source is added to access existing S3 buckets, because an S3 staging bucket is already available in MCP Prod environment.
 # Staging bucket stays per-node (NOT per data source, because data sources can be backlog locations too)
 data "aws_s3_bucket" "pds_nucleus_s3_staging_bucket" {

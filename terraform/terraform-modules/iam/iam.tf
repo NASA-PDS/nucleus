@@ -300,19 +300,6 @@ data "aws_iam_policy_document" "ecs_task_role_inline_policy" {
   statement {
     effect = "Allow"
     actions = [
-      "elasticfilesystem:DescribeMountTargets",
-      "elasticfilesystem:ClientMount",
-      "elasticfilesystem:ClientWrite",
-      "elasticfilesystem:ClientRootAccess"
-    ]
-    resources = [
-      "arn:aws:elasticfilesystem:*:${data.aws_caller_identity.current.account_id}:file-system/pds-nucleus*-${var.pds_node_names[count.index]}"
-    ]
-  }
-
-  statement {
-    effect = "Allow"
-    actions = [
       "logs:CreateLogStream",
       "logs:CreateLogGroup",
       "logs:PutLogEvents"
@@ -435,19 +422,6 @@ data "aws_iam_policy_document" "harvest_ecs_task_role_inline_policy" {
   statement {
     effect = "Allow"
     actions = [
-      "elasticfilesystem:DescribeMountTargets",
-      "elasticfilesystem:ClientMount",
-      "elasticfilesystem:ClientWrite",
-      "elasticfilesystem:ClientRootAccess"
-    ]
-    resources = [
-      "arn:aws:elasticfilesystem:*:${data.aws_caller_identity.current.account_id}:file-system/pds-nucleus*-${var.pds_node_names[count.index]}"
-    ]
-  }
-
-  statement {
-    effect = "Allow"
-    actions = [
       "logs:CreateLogStream",
       "logs:CreateLogGroup",
       "logs:PutLogEvents"
@@ -456,6 +430,16 @@ data "aws_iam_policy_document" "harvest_ecs_task_role_inline_policy" {
       "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:log-group:/pds/ecs/harvest-${var.pds_node_names[count.index]}:log-stream:ecs/pds-registry-loader-harvest/*"
     ]
   }
+
+  # No S3 IAM grant needed here: pds-registry-loader-harvest-task-definition
+  # is a single container that only reads from the "pds-data" ECS volume
+  # (now an aws_s3files_file_system-backed mount instead of EFS). Mount
+  # authorization is via that file system's own resource policy (see
+  # aws_s3files_file_system_policy.pds_data in ecs_ecr.tf, which grants
+  # this role s3files:ClientMount/ClientWrite/ClientRootAccess directly),
+  # not via any identity-based S3 permission on this role -- confirmed via
+  # a standalone test task. Same as EFS before it: mounting never required
+  # an S3 IAM grant either way. See docs/design/remove-efs-use-s3-directly.md.
 
   statement {
     effect = "Allow"
