@@ -11,6 +11,11 @@
         "sourceVolume": "pds-data",
         "containerPath": "/mnt/data/",
         "readOnly": false
+      },
+      {
+        "sourceVolume": "pds-data-staging",
+        "containerPath": "/mnt/data/${pds_nucleus_staging_bucket_name}",
+        "readOnly": true
       }
     ],
     "volumesFrom": [],

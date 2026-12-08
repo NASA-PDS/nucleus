@@ -60,15 +60,32 @@ resource "local_file" "deploy_ecr_images_script_file" {
 # volume changes, from EFS to a real S3-backed file system. (The staging
 # bucket is deliberately NOT mounted -- s3-to-efs-copy keeps reading it via
 # plain `aws s3 cp`, same as before; mounting it was considered but
-# dropped because it already has an `s3:ObjectCreated:*` notification
-# feeding the product-completion-checker pipeline, and funpack's
-# decompressed output landing there as a new object would risk confusing
-# that pipeline. Writing decompressed output into the config bucket mount,
-# as today's entrypoint.sh already does, has no such consumer watching it.)
+# dropped because it already has an S3 notification
+# (confirmed live: "s3:ObjectAnnotation:*" -> SQS
+# pds-nucleus-files-to-save-in-database-${node}) feeding the
+# product-completion-checker pipeline.
+#
+# KNOWN GAP (deliberately deferred, see user direction): mounting the
+# staging bucket directly means Config_Init/Config_S3_to_EFS_Copy are no
+# longer needed to make data files visible to Validate/Harvest -- EXCEPT
+# funpack's ".fz" decompression step, which this change does NOT
+# reproduce. Right now Validate/Harvest will only find the *compressed*
+# ".fz" file at its mount path, not a decompressed one, because nothing
+# writes a decompressed copy anywhere anymore. This is fine as long as
+# every batch's data files are already uncompressed (the current
+# assumption), but any batch containing a real ".fz" file will fail
+# until decompression is re-added -- most likely as a step that writes
+# into the (read-write) config bucket mount rather than back into the
+# (read-only) staging bucket mount, to avoid retriggering the
+# notification above. Tracked as follow-up, not solved here.
 locals {
   pds_nucleus_config_bucket_names = [
     for node in var.pds_node_names :
     "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_config_bucket_name_postfix}"
+  ]
+  pds_nucleus_staging_bucket_names = [
+    for node in var.pds_node_names :
+    "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}"
   ]
 }
 
@@ -180,6 +197,103 @@ resource "aws_s3files_file_system_policy" "pds_data" {
 }
 
 #------------------------------------
+# S3 Files volume for the staging bucket (read-only, mounted directly into
+# pds-validate/pds-registry-loader-harvest -- eliminates the need to copy
+# data files via Config_S3_to_EFS_Copy first; see the KNOWN GAP note above
+# re: ".fz" decompression, not yet reproduced by this change).
+#------------------------------------
+
+# KNOWN GAP: scoped to "s3:*" on just this bucket (not account-wide, but
+# broader than the minimal read set) because CreateFileSystem on this
+# *pre-existing* staging bucket failed with "the provided role does not
+# have permission to call s3:HeadObject" even with
+# GetObject/HeadObject/ListBucket/GetBucketLocation explicitly granted and
+# confirmed allowed by `aws iam simulate-principal-policy` -- i.e. not a
+# permissions-boundary or SCP denial, since simulation showed it allowed.
+# The identical narrow policy worked fine for the config bucket (freshly
+# created by this same Terraform), so something about this specific
+# pre-existing bucket requires more than the obvious action set; "s3:*"
+# confirmed working via a targeted apply. Not yet root-caused which exact
+# action(s) beyond the obvious four are actually required -- narrowing
+# this is a follow-up, not solved here.
+data "aws_iam_policy_document" "s3files_staging_access_role_policy" {
+  count = length(var.pds_node_names)
+
+  statement {
+    effect  = "Allow"
+    actions = ["s3:*"]
+    resources = [
+      "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}",
+      "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}/*",
+    ]
+  }
+}
+
+resource "aws_iam_role" "s3files_staging_access_role" {
+  count = length(var.pds_node_names)
+
+  name                 = "pds-nucleus-s3files-staging-access-role-${var.pds_node_names[count.index]}"
+  assume_role_policy   = data.aws_iam_policy_document.s3files_access_role_assume_role.json
+  permissions_boundary = data.aws_iam_policy.mcp_operator_policy.arn
+
+  inline_policy {
+    name   = "pds-nucleus-s3files-staging-access-policy"
+    policy = data.aws_iam_policy_document.s3files_staging_access_role_policy[count.index].json
+  }
+
+  tags = var.tags
+}
+
+resource "aws_s3files_file_system" "pds_staging" {
+  count    = length(var.pds_node_names)
+  bucket   = "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}"
+  role_arn = aws_iam_role.s3files_staging_access_role[count.index].arn
+
+  tags = var.tags
+}
+
+resource "aws_s3files_mount_target" "pds_staging_0" {
+  count           = length(var.pds_node_names)
+  file_system_id  = aws_s3files_file_system.pds_staging[count.index].id
+  subnet_id       = var.subnet_ids[0]
+  security_groups = [var.nucleus_security_group_id]
+}
+
+resource "aws_s3files_mount_target" "pds_staging_1" {
+  count           = length(var.pds_node_names)
+  file_system_id  = aws_s3files_file_system.pds_staging[count.index].id
+  subnet_id       = var.subnet_ids[1]
+  security_groups = [var.nucleus_security_group_id]
+}
+
+# Read-only: ClientMount only, no ClientWrite/ClientRootAccess -- only
+# pds-validate and pds-registry-loader-harvest mount this (config-init and
+# s3-to-efs-copy don't need the staging bucket directly), and neither
+# should ever write to it (see the notification note above).
+data "aws_iam_policy_document" "s3files_staging_file_system_policy" {
+  count = length(var.pds_node_names)
+
+  statement {
+    effect = "Allow"
+    principals {
+      type = "AWS"
+      identifiers = [
+        var.pds_nucleus_ecs_task_role_arns[count.index],
+        var.pds_nucleus_harvest_ecs_task_role_arns[count.index],
+      ]
+    }
+    actions   = ["s3files:ClientMount"]
+    resources = [aws_s3files_file_system.pds_staging[count.index].arn]
+  }
+}
+
+resource "aws_s3files_file_system_policy" "pds_staging" {
+  count          = length(var.pds_node_names)
+  file_system_id = aws_s3files_file_system.pds_staging[count.index].id
+  policy         = data.aws_iam_policy_document.s3files_staging_file_system_policy[count.index].json
+}
+
+#------------------------------------
 # ECR Repositories
 #------------------------------------
 
@@ -264,6 +378,7 @@ data "template_file" "pds-registry-loader-harvest-containers-json-template" {
     pds_registry_loader_harvest_ecr_image_path         = aws_ecr_repository.pds_registry_loader_harvest.repository_url
     pds_registry_loader_harvest_cloudwatch_logs_group  = "${var.pds_registry_loader_harvest_cloudwatch_logs_group}-${var.pds_node_names[count.index]}"
     pds_registry_loader_harvest_cloudwatch_logs_region = var.pds_registry_loader_harvest_cloudwatch_logs_region
+    pds_nucleus_staging_bucket_name                    = local.pds_nucleus_staging_bucket_names[count.index]
   }
 }
 
@@ -289,6 +404,19 @@ resource "aws_ecs_task_definition" "pds-registry-loader-harvest" {
     }
   }
 
+  # Read-only mount of the staging bucket itself -- Validate/Harvest read
+  # product data files directly from here now, no Config_S3_to_EFS_Copy
+  # step needed. See the KNOWN GAP comment above: ".fz" decompression is
+  # not yet reproduced, so this only works for already-uncompressed data.
+  volume {
+    name = "pds-data-staging"
+
+    s3files_volume_configuration {
+      file_system_arn = aws_s3files_file_system.pds_staging[count.index].arn
+      root_directory  = "/"
+    }
+  }
+
   container_definitions = data.template_file.pds-registry-loader-harvest-containers-json-template[count.index].rendered
   task_role_arn         = var.pds_nucleus_harvest_ecs_task_role_arns[count.index]
   execution_role_arn    = var.pds_nucleus_ecs_task_execution_role_arn
@@ -300,6 +428,9 @@ resource "aws_ecs_task_definition" "pds-registry-loader-harvest" {
     aws_s3files_mount_target.pds_data_0,
     aws_s3files_mount_target.pds_data_1,
     aws_s3files_file_system_policy.pds_data,
+    aws_s3files_mount_target.pds_staging_0,
+    aws_s3files_mount_target.pds_staging_1,
+    aws_s3files_file_system_policy.pds_staging,
   ]
 }
 
@@ -323,6 +454,7 @@ data "template_file" "pds-validate-containers-json-template" {
     pds_validate_ecr_image_path         = aws_ecr_repository.pds_validate.repository_url
     pds_validate_cloudwatch_logs_group  = "${var.pds_validate_cloudwatch_logs_group}-${var.pds_node_names[count.index]}"
     pds_validate_cloudwatch_logs_region = var.pds_validate_cloudwatch_logs_region
+    pds_nucleus_staging_bucket_name     = local.pds_nucleus_staging_bucket_names[count.index]
   }
 }
 
@@ -348,6 +480,17 @@ resource "aws_ecs_task_definition" "pds-validate-task-definition" {
     }
   }
 
+  # Read-only mount of the staging bucket itself -- see the matching
+  # volume/comment on pds-registry-loader-harvest above.
+  volume {
+    name = "pds-data-staging"
+
+    s3files_volume_configuration {
+      file_system_arn = aws_s3files_file_system.pds_staging[count.index].arn
+      root_directory  = "/"
+    }
+  }
+
   container_definitions = data.template_file.pds-validate-containers-json-template[count.index].rendered
   task_role_arn         = var.pds_nucleus_ecs_task_role_arns[count.index]
   execution_role_arn    = var.pds_nucleus_ecs_task_execution_role_arn
@@ -359,6 +502,9 @@ resource "aws_ecs_task_definition" "pds-validate-task-definition" {
     aws_s3files_mount_target.pds_data_0,
     aws_s3files_mount_target.pds_data_1,
     aws_s3files_file_system_policy.pds_data,
+    aws_s3files_mount_target.pds_staging_0,
+    aws_s3files_mount_target.pds_staging_1,
+    aws_s3files_file_system_policy.pds_staging,
   ]
 }
 

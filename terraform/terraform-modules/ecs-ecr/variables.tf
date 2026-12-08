@@ -144,3 +144,9 @@ variable "pds_nucleus_config_bucket_name_postfix" {
   description = "Postfix of each PDS node's S3 config bucket name (same postfix passed to the product-copy-completion-checker module). This bucket is wrapped in an aws_s3files_file_system and mounted as the \"pds-data\" ECS volume shared by config-init/s3-to-efs-copy/validate/harvest, replacing EFS -- see docs/design/remove-efs-use-s3-directly.md."
   sensitive   = true
 }
+
+variable "pds_nucleus_staging_bucket_name_postfix" {
+  type        = string
+  description = "Postfix of each PDS node's S3 staging bucket name (same postfix passed to the product-copy-completion-checker module). Wrapped in a read-only aws_s3files_file_system and mounted directly into pds-validate/pds-registry-loader-harvest, so Validate/Harvest can read product data files without a prior copy step -- see docs/design/remove-efs-use-s3-directly.md."
+  sensitive   = true
+}

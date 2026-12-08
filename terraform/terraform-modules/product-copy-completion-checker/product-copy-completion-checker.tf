@@ -201,6 +201,50 @@ resource "aws_s3_bucket_versioning" "pds_nucleus_s3_config_bucket" {
   }
 }
 
+# Nothing else removes the per-batch files the product-completion-checker
+# Lambda writes under dag-data/, and versioning keeps a noncurrent copy of
+# every overwrite or delete.
+resource "aws_s3_bucket_lifecycle_configuration" "pds_nucleus_s3_config_bucket" {
+  count  = length(var.pds_node_names)
+  bucket = aws_s3_bucket.pds_nucleus_s3_config_bucket[count.index].id
+
+  rule {
+    id     = "expire-batch-configs"
+    status = "Enabled"
+
+    filter {
+      prefix = "dag-data/"
+    }
+
+    expiration {
+      days = 14
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 3
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 3
+    }
+  }
+
+  rule {
+    id     = "remove-expired-delete-markers"
+    status = "Enabled"
+
+    filter {
+      prefix = "dag-data/"
+    }
+
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.pds_nucleus_s3_config_bucket]
+}
+
 # This data source is added to access existing S3 buckets, because an S3 staging bucket is already available in MCP Prod environment.
 # Staging bucket stays per-node (NOT per data source, because data sources can be backlog locations too)
 data "aws_s3_bucket" "pds_nucleus_s3_staging_bucket" {

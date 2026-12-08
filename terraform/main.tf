@@ -89,11 +89,13 @@ module "ecs_ecr" {
   pds_nucleus_config_init_cloudwatch_logs_region   = var.region
   pds_nucleus_s3_to_efs_copy_cloudwatch_logs_group = var.pds_nucleus_s3_to_efs_copy_cloudwatch_logs_group
 
-  # Same postfix passed to the product-copy-completion-checker module --
-  # used to build the aws_s3files_file_system that replaces EFS as the
-  # "pds-data" ECS volume's backing store. See
-  # docs/design/remove-efs-use-s3-directly.md.
-  pds_nucleus_config_bucket_name_postfix = var.pds_nucleus_config_bucket_name_postfix
+  # Same postfixes passed to the product-copy-completion-checker module --
+  # used to build the aws_s3files_file_system resources that replace EFS
+  # as the "pds-data" volume's backing store, and give pds-validate/
+  # pds-registry-loader-harvest direct read-only access to the staging
+  # bucket. See docs/design/remove-efs-use-s3-directly.md.
+  pds_nucleus_config_bucket_name_postfix  = var.pds_nucleus_config_bucket_name_postfix
+  pds_nucleus_staging_bucket_name_postfix = var.pds_nucleus_staging_bucket_name_postfix
 
   permission_boundary_for_iam_roles = var.permission_boundary_for_iam_roles
 
