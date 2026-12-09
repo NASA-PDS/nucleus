@@ -953,6 +953,8 @@ data "aws_iam_policy_document" "s3files_access_role_assume_role" {
 data "aws_iam_policy_document" "s3files_access_role_policy" {
   count = length(var.pds_node_names)
 
+  source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge_policy.json]
+
   statement {
     effect = "Allow"
     actions = [
@@ -984,18 +986,62 @@ resource "aws_iam_role" "s3files_access_role" {
   tags = var.tags
 }
 
-# s3:* on this bucket only. Narrower actions fail CreateFileSystem with an s3:HeadObject
-# denial on this pre-existing bucket; the missing action is not identified.
 data "aws_iam_policy_document" "s3files_staging_access_role_policy" {
   count = length(var.pds_node_names)
 
+  source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge_policy.json]
+
   statement {
-    effect  = "Allow"
-    actions = ["s3:*"]
+    effect = "Allow"
+    actions = [
+      "s3:GetObject*",
+      "s3:ListBucket",
+      "s3:ListBucketVersions",
+      "s3:GetBucketLocation",
+    ]
     resources = [
       "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}",
       "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}/*",
     ]
+  }
+}
+
+data "aws_iam_policy_document" "s3files_eventbridge_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "events:PutRule",
+      "events:PutTargets",
+      "events:EnableRule",
+      "events:DisableRule",
+      "events:RemoveTargets",
+      "events:DeleteRule",
+    ]
+    resources = ["arn:aws:events:${var.region}:${data.aws_caller_identity.current.account_id}:rule/DO-NOT-DELETE-S3-Files*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "events:ManagedBy"
+      values   = ["elasticfilesystem.amazonaws.com"]
+    }
+  }
+
+  statement {
+    effect = "Allow"
+    actions = [
+      "events:DescribeRule",
+      "events:ListTargetsByRule",
+    ]
+    resources = ["arn:aws:events:${var.region}:${data.aws_caller_identity.current.account_id}:rule/DO-NOT-DELETE-S3-Files*"]
+  }
+
+  statement {
+    effect = "Allow"
+    actions = [
+      "events:ListRuleNamesByTarget",
+      "events:ListRules",
+    ]
+    resources = ["*"]
   }
 }
 

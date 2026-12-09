@@ -558,7 +558,7 @@ resource "null_resource" "deploy_ecr_images" {
     s3_to_efs_copy_dockerfile_hash = filemd5("terraform-modules/ecs-ecr/docker/s3-to-efs-copy/Dockerfile")
     config_init_hash               = filemd5("terraform-modules/ecs-ecr/docker/config-init/entrypoint.sh")
     config_init_dockerfile_hash    = filemd5("terraform-modules/ecs-ecr/docker/config-init/Dockerfile")
-    deploy_script_hash             = filemd5("terraform-modules/ecs-ecr/docker/template-deploy-ecr-images.sh")
+    deploy_script_hash             = md5(data.template_file.deploy_ecr_images_script_template.rendered)
 
     config_init_image_check             = data.external.ecr_image_check.result.pds_nucleus_config_init
     s3_to_efs_copy_image_check          = data.external.ecr_image_check.result.pds_nucleus_s3_to_efs_copy

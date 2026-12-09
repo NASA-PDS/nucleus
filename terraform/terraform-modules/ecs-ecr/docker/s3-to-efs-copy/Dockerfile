@@ -48,7 +48,7 @@ RUN yum -y update \
     && /aws/install \
     && rm -rf aws*
 
-FROM debian:stable-slim
+FROM debian:stable-slim@sha256:a64d9dbf633e2a2503afac76be521dc25d9b5765150b30d31a3914d4ae969cab
 
 RUN apt-get update \
     && apt-get -y upgrade \
