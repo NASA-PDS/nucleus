@@ -39,7 +39,7 @@ RUN yum -y update \
 
 FROM debian:stable-slim
 
-RUN apt-get update && apt-get -y upgrade && apt-get clean && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get -y upgrade && apt-get -y install --no-install-recommends bash && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /usr/local/aws-cli /usr/local/aws-cli
 RUN ln -s /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws
