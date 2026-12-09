@@ -950,24 +950,67 @@ data "aws_iam_policy_document" "s3files_access_role_assume_role" {
   }
 }
 
+# EventBridge statements shared by both S3 Files roles. S3 Files creates and
+# manages DO-NOT-DELETE-S3-Files* rules to detect bucket changes. Per
+# https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-prereq-policies.html
+data "aws_iam_policy_document" "s3files_eventbridge" {
+  statement {
+    sid    = "EventBridgeManage"
+    effect = "Allow"
+    actions = [
+      "events:DeleteRule",
+      "events:DisableRule",
+      "events:EnableRule",
+      "events:PutRule",
+      "events:PutTargets",
+      "events:RemoveTargets",
+    ]
+    resources = ["arn:aws:events:*:*:rule/DO-NOT-DELETE-S3-Files*"]
+    condition {
+      test     = "StringEquals"
+      variable = "events:ManagedBy"
+      values   = ["elasticfilesystem.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid    = "EventBridgeRead"
+    effect = "Allow"
+    actions = [
+      "events:DescribeRule",
+      "events:ListRuleNamesByTarget",
+      "events:ListRules",
+      "events:ListTargetsByRule",
+    ]
+    resources = ["arn:aws:events:*:*:rule/*"]
+  }
+}
+
+# Read/write: S3 Files syncs writes from the pds-data mount back to the bucket.
+# Wildcards (GetObject*, ...) cover the versioned actions S3 Files uses.
 data "aws_iam_policy_document" "s3files_access_role_policy" {
   count = length(var.pds_node_names)
 
-  source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge_policy.json]
+  source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge.json]
 
   statement {
+    sid       = "S3BucketPermissions"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket", "s3:ListBucketVersions"]
+    resources = ["arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}"]
+  }
+
+  statement {
+    sid    = "S3ObjectPermissions"
     effect = "Allow"
     actions = [
-      "s3:GetObject",
-      "s3:PutObject",
-      "s3:DeleteObject",
-      "s3:ListBucket",
-      "s3:GetBucketLocation",
+      "s3:AbortMultipartUpload",
+      "s3:DeleteObject*",
+      "s3:GetObject*",
+      "s3:List*",
+      "s3:PutObject*",
     ]
-    resources = [
-      "arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}",
-      "arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}/*",
-    ]
+    resources = ["arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}/*"]
   }
 }
 
@@ -986,62 +1029,26 @@ resource "aws_iam_role" "s3files_access_role" {
   tags = var.tags
 }
 
+# Read-only: the staging volume is mounted read-only. GetObject* includes
+# s3:GetObjectVersion, which HeadObject on a version ID requires. Its absence
+# likely caused the earlier s3:HeadObject denial on CreateFileSystem.
 data "aws_iam_policy_document" "s3files_staging_access_role_policy" {
   count = length(var.pds_node_names)
 
-  source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge_policy.json]
+  source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge.json]
 
   statement {
-    effect = "Allow"
-    actions = [
-      "s3:GetObject*",
-      "s3:ListBucket",
-      "s3:ListBucketVersions",
-      "s3:GetBucketLocation",
-    ]
-    resources = [
-      "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}",
-      "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}/*",
-    ]
-  }
-}
-
-data "aws_iam_policy_document" "s3files_eventbridge_policy" {
-  statement {
-    effect = "Allow"
-    actions = [
-      "events:PutRule",
-      "events:PutTargets",
-      "events:EnableRule",
-      "events:DisableRule",
-      "events:RemoveTargets",
-      "events:DeleteRule",
-    ]
-    resources = ["arn:aws:events:${var.region}:${data.aws_caller_identity.current.account_id}:rule/DO-NOT-DELETE-S3-Files*"]
-
-    condition {
-      test     = "StringEquals"
-      variable = "events:ManagedBy"
-      values   = ["elasticfilesystem.amazonaws.com"]
-    }
+    sid       = "S3BucketReadPermissions"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket", "s3:ListBucketVersions"]
+    resources = ["arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}"]
   }
 
   statement {
-    effect = "Allow"
-    actions = [
-      "events:DescribeRule",
-      "events:ListTargetsByRule",
-    ]
-    resources = ["arn:aws:events:${var.region}:${data.aws_caller_identity.current.account_id}:rule/DO-NOT-DELETE-S3-Files*"]
-  }
-
-  statement {
-    effect = "Allow"
-    actions = [
-      "events:ListRuleNamesByTarget",
-      "events:ListRules",
-    ]
-    resources = ["*"]
+    sid       = "S3ObjectReadPermissions"
+    effect    = "Allow"
+    actions   = ["s3:GetObject*", "s3:List*"]
+    resources = ["arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}/*"]
   }
 }
 

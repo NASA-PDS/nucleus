@@ -48,8 +48,7 @@ dag = DAG(
 
 # Harvest_Data runs with trigger_rule=ALL_DONE (below), so it fires even when
 # Validate_Products failed. If harvest itself then fails, an in-place task
-# retry often can't fix it -- the EFS copy or the manifest it read may need
-# to be regenerated too -- so the whole DAG restarts from Config_Init
+# retry often can't fix it, so the whole DAG restarts from Validate_Products
 # instead of just retrying Harvest_Data, up to this many times.
 MAX_DAG_RESTARTS_ON_HARVEST_FAILURE = 3
 
@@ -125,61 +124,11 @@ print_end_time = BashOperator(
     dag=dag,
 )
 
-# -------------------------------------------------------------------
-# CONFIG INIT
-# -------------------------------------------------------------------
-config_init = EcsRunTaskOperator(
-    task_id="Config_Init",
-    cluster=ECS_CLUSTER_NAME,
-    task_definition="pds-nucleus-config-init-task-definition-${pds_node_name}",
-    launch_type=ECS_LAUNCH_TYPE,
-    network_configuration={
-        "awsvpcConfiguration": {
-            "securityGroups": ECS_SECURITY_GROUPS,
-            "subnets": ECS_SUBNETS,
-        }
-    },
-    overrides={
-        "containerOverrides": [
-            {
-                "name": "pds-nucleus-config-init",
-                "command": [
-                    "{{ dag_run.conf['s3_config_dir'] }}",
-                    "{{ dag_run.conf['efs_config_dir'] }}",
-                    "COPY",
-                ],
-            }
-        ]
-    },
-    deferrable=True,
-    dag=dag,
-)
-
-config_s3_to_efs_copy = EcsRunTaskOperator(
-    task_id="Config_S3_to_EFS_Copy",
-    cluster=ECS_CLUSTER_NAME,
-    task_definition="pds-nucleus-s3-to-efs-copy-task-definition-${pds_node_name}",
-    launch_type=ECS_LAUNCH_TYPE,
-    network_configuration={
-        "awsvpcConfiguration": {
-            "securityGroups": ECS_SECURITY_GROUPS,
-            "subnets": ECS_SUBNETS,
-        }
-    },
-    overrides={
-        "containerOverrides": [
-            {
-                "name": "pds-nucleus-s3-to-efs-copy",
-                "command": [
-                    "{{ dag_run.conf['efs_config_dir'] }}",
-                    "COPY",
-                ],
-            }
-        ]
-    },
-    deferrable=True,
-    dag=dag,
-)
+# No Config_Init or S3-to-EFS copy: the config bucket is mounted at /mnt/data/,
+# so efs_config_dir already holds the files written to s3_config_dir, and the
+# staging bucket is mounted read-only at /mnt/data/<staging-bucket> for
+# Validate and Harvest.
+# KNOWN GAP: .fz files are not decompressed. Tracked in NASA-PDS/nucleus#245.
 
 # -------------------------------------------------------------------
 # VALIDATE
@@ -255,7 +204,7 @@ harvest = EcsRunTaskOperator(
 )
 
 # -------------------------------------------------------------------
-# ARCHIVE + CLEANUP
+# ARCHIVE
 # -------------------------------------------------------------------
 data_archive = EcsRunTaskOperator(
     task_id="Data_Archive",
@@ -291,73 +240,14 @@ data_archive = EcsRunTaskOperator(
     dag=dag,
 )
 
-config_s3_to_efs_copy_cleanup = EcsRunTaskOperator(
-    task_id="Config_S3_to_EFS_Copy_Cleanup",
-    cluster=ECS_CLUSTER_NAME,
-    task_definition="pds-nucleus-s3-to-efs-copy-task-definition-${pds_node_name}",
-    launch_type=ECS_LAUNCH_TYPE,
-    network_configuration={
-        "awsvpcConfiguration": {
-            "securityGroups": ECS_SECURITY_GROUPS,
-            "subnets": ECS_SUBNETS,
-        }
-    },
-    overrides={
-        "containerOverrides": [
-            {
-                "name": "pds-nucleus-s3-to-efs-copy",
-                "command": [
-                    "{{ dag_run.conf['efs_config_dir'] }}",
-                    "DELETE",
-                ],
-            }
-        ]
-    },
-    deferrable=True,
-    trigger_rule=TriggerRule.ALL_DONE,
-    dag=dag,
-)
-
-config_init_cleanup = EcsRunTaskOperator(
-    task_id="Config_Init_Cleanup",
-    cluster=ECS_CLUSTER_NAME,
-    task_definition="pds-nucleus-config-init-task-definition-${pds_node_name}",
-    launch_type=ECS_LAUNCH_TYPE,
-    network_configuration={
-        "awsvpcConfiguration": {
-            "securityGroups": ECS_SECURITY_GROUPS,
-            "subnets": ECS_SUBNETS,
-        }
-    },
-    overrides={
-        "containerOverrides": [
-            {
-                "name": "pds-nucleus-config-init",
-                "command": [
-                    "{{ dag_run.conf['s3_config_dir'] }}",
-                    "{{ dag_run.conf['efs_config_dir'] }}",
-                    "DELETE",
-                ],
-            }
-        ]
-    },
-    deferrable=True,
-    trigger_rule=TriggerRule.ALL_DONE,
-    dag=dag,
-)
-
 # -------------------------------------------------------------------
 # WORKFLOW
 # -------------------------------------------------------------------
 (
         print_start_time
-        >> config_init
-        >> config_s3_to_efs_copy
         >> validate
         >> harvest
         >> data_archive
-        >> config_s3_to_efs_copy_cleanup
-        >> config_init_cleanup
         >> print_end_time
 )
 

@@ -125,6 +125,23 @@ module "ecs_ecr" {
 
 }
 
+# Warns, without changing the plan, when an image is missing from ECR (for
+# example, deleted by hand). Recover with:
+#   terraform apply -replace=module.ecs_ecr.null_resource.deploy_ecr_images
+# Lives in the root module: inside module.ecs_ecr it forms a dependency cycle
+# with modules that depend on module.ecs_ecr. A repository that doesn't exist
+# yet reports "missing" (warning only).
+check "ecr_images_present" {
+  data "external" "ecr_image_check" {
+    program = ["bash", "${path.module}/terraform-modules/ecs-ecr/docker/check-ecr-images.sh", var.region]
+  }
+
+  assert {
+    condition     = !contains(values(data.external.ecr_image_check.result), "missing")
+    error_message = "ECR images missing (${join(", ", [for repo, digest in data.external.ecr_image_check.result : repo if digest == "missing"])}). Run: terraform apply -replace=module.ecs_ecr.null_resource.deploy_ecr_images"
+  }
+}
+
 module "product-copy-completion-checker" {
   source = "./terraform-modules/product-copy-completion-checker"
 

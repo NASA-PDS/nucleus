@@ -144,50 +144,6 @@ resource "aws_s3files_file_system_policy" "pds_staging" {
   policy         = data.aws_iam_policy_document.s3files_staging_file_system_policy[count.index].json
 }
 
-data "aws_iam_policy_document" "s3files_task_access" {
-  count = length(var.pds_node_names)
-
-  statement {
-    actions = [
-      "s3files:ClientMount",
-      "s3files:ClientWrite",
-      "s3files:ClientRootAccess",
-    ]
-    resources = [aws_s3files_file_system.pds_data[count.index].arn]
-  }
-
-  statement {
-    actions   = ["s3files:ClientMount"]
-    resources = [aws_s3files_file_system.pds_staging[count.index].arn]
-  }
-
-  statement {
-    actions = ["s3files:GetFileSystem"]
-    resources = [
-      aws_s3files_file_system.pds_data[count.index].arn,
-      aws_s3files_file_system.pds_staging[count.index].arn,
-    ]
-  }
-}
-
-resource "aws_iam_policy" "s3files_task_access" {
-  count  = length(var.pds_node_names)
-  name   = "pds_nucleus_s3files_task_access-${var.pds_node_names[count.index]}"
-  policy = data.aws_iam_policy_document.s3files_task_access[count.index].json
-}
-
-resource "aws_iam_role_policy_attachment" "s3files_ecs_task_access" {
-  count      = length(var.pds_node_names)
-  role       = element(reverse(split("/", var.pds_nucleus_ecs_task_role_arns[count.index])), 0)
-  policy_arn = aws_iam_policy.s3files_task_access[count.index].arn
-}
-
-resource "aws_iam_role_policy_attachment" "s3files_harvest_task_access" {
-  count      = length(var.pds_node_names)
-  role       = element(reverse(split("/", var.pds_nucleus_harvest_ecs_task_role_arns[count.index])), 0)
-  policy_arn = aws_iam_policy.s3files_task_access[count.index].arn
-}
-
 #------------------------------------
 # ECR Repositories
 #------------------------------------
@@ -316,7 +272,6 @@ resource "aws_ecs_task_definition" "pds-registry-loader-harvest" {
 
   depends_on = [
     data.template_file.pds-registry-loader-harvest-containers-json-template,
-    aws_iam_role_policy_attachment.s3files_harvest_task_access,
     aws_s3files_mount_target.pds_data_0,
     aws_s3files_mount_target.pds_data_1,
     aws_s3files_file_system_policy.pds_data,
@@ -389,7 +344,6 @@ resource "aws_ecs_task_definition" "pds-validate-task-definition" {
 
   depends_on = [
     data.template_file.pds-validate-containers-json-template,
-    aws_iam_role_policy_attachment.s3files_ecs_task_access,
     aws_s3files_mount_target.pds_data_0,
     aws_s3files_mount_target.pds_data_1,
     aws_s3files_file_system_policy.pds_data,
@@ -585,39 +539,23 @@ resource "aws_ecs_task_definition" "pds-nucleus-s3-backlog-processor-task-defini
 
 
 
-data "external" "ecr_image_check" {
-  program = ["bash", "${path.module}/docker/check-ecr-images.sh", var.region]
-
-  depends_on = [
-    aws_ecr_repository.pds_nucleus_config_init,
-    aws_ecr_repository.pds_nucleus_s3_to_efs_copy,
-    aws_ecr_repository.pds_registry_loader_harvest,
-    aws_ecr_repository.pds_validate,
-    aws_ecr_repository.pds_nucleus_tools_java,
-  ]
-}
-
-# Deploy ECR images
+# Deploy ECR images. Rebuilds only when a build input changes: the rendered
+# deploy script (registry, region, harvest and validate versions), or a
+# Dockerfile or entrypoint.
 resource "null_resource" "deploy_ecr_images" {
   triggers = {
+    deploy_script_hash             = sha256(data.template_file.deploy_ecr_images_script_template.rendered)
     s3_to_efs_copy_hash            = filemd5("terraform-modules/ecs-ecr/docker/s3-to-efs-copy/entrypoint.sh")
     s3_to_efs_copy_dockerfile_hash = filemd5("terraform-modules/ecs-ecr/docker/s3-to-efs-copy/Dockerfile")
     config_init_hash               = filemd5("terraform-modules/ecs-ecr/docker/config-init/entrypoint.sh")
     config_init_dockerfile_hash    = filemd5("terraform-modules/ecs-ecr/docker/config-init/Dockerfile")
-    deploy_script_hash             = md5(data.template_file.deploy_ecr_images_script_template.rendered)
-
-    config_init_image_check             = data.external.ecr_image_check.result.pds_nucleus_config_init
-    s3_to_efs_copy_image_check          = data.external.ecr_image_check.result.pds_nucleus_s3_to_efs_copy
-    registry_loader_harvest_image_check = data.external.ecr_image_check.result.pds_registry_loader_harvest
-    validate_image_check                = data.external.ecr_image_check.result.pds_validate
-    tools_java_image_check              = data.external.ecr_image_check.result.pds_nucleus_tools_java
   }
 
   provisioner "local-exec" {
     command = "./terraform-modules/ecs-ecr/docker/deploy-ecr-images.sh"
   }
 
-  depends_on = [local_file.deploy_ecr_images_script_file, data.external.ecr_image_check]
+  depends_on = [local_file.deploy_ecr_images_script_file]
 }
 
 output "pds_nucleus_ecs_cluster_name" {
