@@ -44,7 +44,20 @@ module "iam" {
   pds_node_names                                   = var.pds_node_names
   pds_nucleus_opensearch_collection_arns           = var.pds_nucleus_opensearch_collection_arns
   pds_nucleus_opensearch_cognito_identity_pool_ids = var.pds_nucleus_opensearch_cognito_identity_pool_ids
+  pds_nucleus_config_bucket_name_postfix           = var.pds_nucleus_config_bucket_name_postfix
+  pds_nucleus_staging_bucket_name_postfix          = var.pds_nucleus_staging_bucket_name_postfix
   tags                                             = local.default_tags
+}
+
+# S3 Files roles moved from the ecs_ecr module to the iam module.
+moved {
+  from = module.ecs_ecr.aws_iam_role.s3files_access_role
+  to   = module.iam.aws_iam_role.s3files_access_role
+}
+
+moved {
+  from = module.ecs_ecr.aws_iam_role.s3files_staging_access_role
+  to   = module.iam.aws_iam_role.s3files_staging_access_role
 }
 
 # The Terraform module to create the PDS Nucleus Baseline System (without any project specific components)
@@ -92,15 +105,15 @@ module "ecs_ecr" {
   pds_nucleus_config_bucket_name_postfix  = var.pds_nucleus_config_bucket_name_postfix
   pds_nucleus_staging_bucket_name_postfix = var.pds_nucleus_staging_bucket_name_postfix
 
-  permission_boundary_for_iam_roles = var.permission_boundary_for_iam_roles
-
   pds_node_names = var.pds_node_names
 
   aws_secretmanager_key_arn = var.aws_secretmanager_key_arn
 
-  pds_nucleus_ecs_task_execution_role_arn = module.iam.pds_nucleus_ecs_task_execution_role_arn
-  pds_nucleus_ecs_task_role_arns          = module.iam.pds_nucleus_ecs_task_role_arns
-  pds_nucleus_harvest_ecs_task_role_arns  = module.iam.pds_nucleus_harvest_ecs_task_role_arns
+  pds_nucleus_ecs_task_execution_role_arn      = module.iam.pds_nucleus_ecs_task_execution_role_arn
+  pds_nucleus_ecs_task_role_arns               = module.iam.pds_nucleus_ecs_task_role_arns
+  pds_nucleus_harvest_ecs_task_role_arns       = module.iam.pds_nucleus_harvest_ecs_task_role_arns
+  pds_nucleus_s3files_access_role_arns         = module.iam.pds_nucleus_s3files_access_role_arns
+  pds_nucleus_s3files_staging_access_role_arns = module.iam.pds_nucleus_s3files_staging_access_role_arns
 
   subnet_ids = var.subnet_ids
 

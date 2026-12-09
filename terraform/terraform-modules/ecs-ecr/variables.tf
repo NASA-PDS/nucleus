@@ -76,12 +76,6 @@ variable "pds_nucleus_s3_backlog_processor_cloudwatch_logs_group" {
   sensitive   = true
 }
 
-variable "permission_boundary_for_iam_roles" {
-  type        = string
-  description = "Permission boundary to be used to create IAM roles"
-  sensitive   = true
-}
-
 variable "pds_node_names" {
   type        = list(string)
   description = "List of PDS Node Names"
@@ -101,6 +95,16 @@ variable "pds_nucleus_ecs_task_role_arns" {
 variable "pds_nucleus_harvest_ecs_task_role_arns" {
   type        = list(string)
   description = "List of PDS Registry Loader Harvest ECS Task Role ARNs"
+}
+
+variable "pds_nucleus_s3files_access_role_arns" {
+  type        = list(string)
+  description = "IAM role ARNs S3 Files assumes to access each node's config bucket"
+}
+
+variable "pds_nucleus_s3files_staging_access_role_arns" {
+  type        = list(string)
+  description = "IAM role ARNs S3 Files assumes to access each node's staging bucket"
 }
 
 variable "pds_nucleus_ecs_task_execution_role_arn" {

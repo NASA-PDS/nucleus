@@ -924,9 +924,110 @@ resource "aws_iam_role" "pds_nucleus_lambda_execution_role" {
 
 ###########################################################
 #
+# IAM Roles and policies used by S3 Files (ecs-ecr module)
+#
+###########################################################
+
+locals {
+  pds_nucleus_config_bucket_names = [
+    for node in var.pds_node_names :
+    "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_config_bucket_name_postfix}"
+  ]
+  pds_nucleus_staging_bucket_names = [
+    for node in var.pds_node_names :
+    "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}"
+  ]
+}
+
+data "aws_iam_policy_document" "s3files_access_role_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["elasticfilesystem.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
+}
+
+data "aws_iam_policy_document" "s3files_access_role_policy" {
+  count = length(var.pds_node_names)
+
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:ListBucket",
+      "s3:GetBucketLocation",
+    ]
+    resources = [
+      "arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}",
+      "arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}/*",
+    ]
+  }
+}
+
+resource "aws_iam_role" "s3files_access_role" {
+  count = length(var.pds_node_names)
+
+  name                 = "pds-nucleus-s3files-access-role-${var.pds_node_names[count.index]}"
+  assume_role_policy   = data.aws_iam_policy_document.s3files_access_role_assume_role.json
+  permissions_boundary = data.aws_iam_policy.mcp_operator_policy.arn
+
+  inline_policy {
+    name   = "pds-nucleus-s3files-access-policy"
+    policy = data.aws_iam_policy_document.s3files_access_role_policy[count.index].json
+  }
+
+  tags = var.tags
+}
+
+# s3:* on this bucket only. Narrower actions fail CreateFileSystem with an s3:HeadObject
+# denial on this pre-existing bucket; the missing action is not identified.
+data "aws_iam_policy_document" "s3files_staging_access_role_policy" {
+  count = length(var.pds_node_names)
+
+  statement {
+    effect  = "Allow"
+    actions = ["s3:*"]
+    resources = [
+      "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}",
+      "arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}/*",
+    ]
+  }
+}
+
+resource "aws_iam_role" "s3files_staging_access_role" {
+  count = length(var.pds_node_names)
+
+  name                 = "pds-nucleus-s3files-staging-access-role-${var.pds_node_names[count.index]}"
+  assume_role_policy   = data.aws_iam_policy_document.s3files_access_role_assume_role.json
+  permissions_boundary = data.aws_iam_policy.mcp_operator_policy.arn
+
+  inline_policy {
+    name   = "pds-nucleus-s3files-staging-access-policy"
+    policy = data.aws_iam_policy_document.s3files_staging_access_role_policy[count.index].json
+  }
+
+  tags = var.tags
+}
+
+
+###########################################################
+#
 # Outputs
 #
 ###########################################################
+
+output "pds_nucleus_s3files_access_role_arns" {
+  value = aws_iam_role.s3files_access_role.*.arn
+}
+
+output "pds_nucleus_s3files_staging_access_role_arns" {
+  value = aws_iam_role.s3files_staging_access_role.*.arn
+}
 
 output "pds_nucleus_alb_auth_lambda_execution_role_arn" {
   value = aws_iam_role.pds_nucleus_alb_auth_lambda_execution_role.arn
