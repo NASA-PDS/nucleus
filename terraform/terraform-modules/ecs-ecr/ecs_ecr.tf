@@ -39,45 +39,8 @@ resource "local_file" "deploy_ecr_images_script_file" {
 }
 
 #------------------------------------
-# S3 Files volumes (replaces EFS)
+# S3 Files volumes
 #------------------------------------
-#
-# See docs/design/remove-efs-use-s3-directly.md for the full story. Short
-# version: `s3files_volume_configuration` is backed by a real, separate
-# AWS service called "S3 Files" (confirmed via `aws s3files help`: "makes
-# S3 buckets accessible as high-performance file systems powered by EFS")
-# -- NOT a direct FUSE-style mount of an arbitrary bucket. It wraps an
-# *existing* bucket (the `bucket` arg on aws_s3files_file_system below) in
-# an EFS-like file system/mount-target/access-point resource model, over
-# NFS. Confirmed end-to-end against this account: real read+write access
-# to an existing bucket's objects via an ECS task.
-#
-# This is used as a 1:1 replacement for EFS's old role: one S3 Files file
-# system per node, backed by that node's existing *config* bucket (not a
-# new bucket), mounted at the same "/mnt/data/" path every task already
-# uses. This keeps every entrypoint.sh, the Lambda's path generation, and
-# the DAG completely unchanged -- only the storage backing the "pds-data"
-# volume changes, from EFS to a real S3-backed file system. (The staging
-# bucket is deliberately NOT mounted -- s3-to-efs-copy keeps reading it via
-# plain `aws s3 cp`, same as before; mounting it was considered but
-# dropped because it already has an S3 notification
-# (confirmed live: "s3:ObjectAnnotation:*" -> SQS
-# pds-nucleus-files-to-save-in-database-${node}) feeding the
-# product-completion-checker pipeline.
-#
-# KNOWN GAP (deliberately deferred, see user direction): mounting the
-# staging bucket directly means Config_Init/Config_S3_to_EFS_Copy are no
-# longer needed to make data files visible to Validate/Harvest -- EXCEPT
-# funpack's ".fz" decompression step, which this change does NOT
-# reproduce. Right now Validate/Harvest will only find the *compressed*
-# ".fz" file at its mount path, not a decompressed one, because nothing
-# writes a decompressed copy anywhere anymore. This is fine as long as
-# every batch's data files are already uncompressed (the current
-# assumption), but any batch containing a real ".fz" file will fail
-# until decompression is re-added -- most likely as a step that writes
-# into the (read-write) config bucket mount rather than back into the
-# (read-only) staging bucket mount, to avoid retriggering the
-# notification above. Tracked as follow-up, not solved here.
 locals {
   pds_nucleus_config_bucket_names = [
     for node in var.pds_node_names :
@@ -89,12 +52,6 @@ locals {
   ]
 }
 
-# Dedicated role the S3 Files *service* assumes to read/write the config
-# bucket on behalf of each file system below -- separate from the ECS task
-# roles, which authorize via the file system's resource policy instead
-# (see aws_s3files_file_system_policy below). Confirmed via trial: the
-# correct trust principal is "elasticfilesystem.amazonaws.com" (S3 Files
-# is EFS-backed under the hood), not "s3files.amazonaws.com".
 data "aws_iam_policy_document" "s3files_access_role_assume_role" {
   statement {
     effect = "Allow"
@@ -162,13 +119,6 @@ resource "aws_s3files_mount_target" "pds_data_1" {
   security_groups = [var.nucleus_security_group_id]
 }
 
-# Resource policy on the file system itself: grants the ECS task roles
-# that actually mount it (both the regular task role used by
-# config-init/s3-to-efs-copy/validate, and the harvest-specific task role)
-# permission to mount, write, and delete. There's no separate "s3files:*"
-# IAM action needed on the task roles' own identity policies -- this
-# resource policy is the sole authorization mechanism, confirmed via the
-# test task.
 data "aws_iam_policy_document" "s3files_file_system_policy" {
   count = length(var.pds_node_names)
 
@@ -197,25 +147,11 @@ resource "aws_s3files_file_system_policy" "pds_data" {
 }
 
 #------------------------------------
-# S3 Files volume for the staging bucket (read-only, mounted directly into
-# pds-validate/pds-registry-loader-harvest -- eliminates the need to copy
-# data files via Config_S3_to_EFS_Copy first; see the KNOWN GAP note above
-# re: ".fz" decompression, not yet reproduced by this change).
+# S3 Files volume for the staging bucket (read-only)
 #------------------------------------
 
-# KNOWN GAP: scoped to "s3:*" on just this bucket (not account-wide, but
-# broader than the minimal read set) because CreateFileSystem on this
-# *pre-existing* staging bucket failed with "the provided role does not
-# have permission to call s3:HeadObject" even with
-# GetObject/HeadObject/ListBucket/GetBucketLocation explicitly granted and
-# confirmed allowed by `aws iam simulate-principal-policy` -- i.e. not a
-# permissions-boundary or SCP denial, since simulation showed it allowed.
-# The identical narrow policy worked fine for the config bucket (freshly
-# created by this same Terraform), so something about this specific
-# pre-existing bucket requires more than the obvious action set; "s3:*"
-# confirmed working via a targeted apply. Not yet root-caused which exact
-# action(s) beyond the obvious four are actually required -- narrowing
-# this is a follow-up, not solved here.
+# s3:* on this bucket only. Narrower actions fail CreateFileSystem with an s3:HeadObject
+# denial on this pre-existing bucket; the missing action is not identified.
 data "aws_iam_policy_document" "s3files_staging_access_role_policy" {
   count = length(var.pds_node_names)
 
@@ -266,10 +202,6 @@ resource "aws_s3files_mount_target" "pds_staging_1" {
   security_groups = [var.nucleus_security_group_id]
 }
 
-# Read-only: ClientMount only, no ClientWrite/ClientRootAccess -- only
-# pds-validate and pds-registry-loader-harvest mount this (config-init and
-# s3-to-efs-copy don't need the staging bucket directly), and neither
-# should ever write to it (see the notification note above).
 data "aws_iam_policy_document" "s3files_staging_file_system_policy" {
   count = length(var.pds_node_names)
 
@@ -404,10 +336,6 @@ resource "aws_ecs_task_definition" "pds-registry-loader-harvest" {
     }
   }
 
-  # Read-only mount of the staging bucket itself -- Validate/Harvest read
-  # product data files directly from here now, no Config_S3_to_EFS_Copy
-  # step needed. See the KNOWN GAP comment above: ".fz" decompression is
-  # not yet reproduced, so this only works for already-uncompressed data.
   volume {
     name = "pds-data-staging"
 
@@ -480,8 +408,6 @@ resource "aws_ecs_task_definition" "pds-validate-task-definition" {
     }
   }
 
-  # Read-only mount of the staging bucket itself -- see the matching
-  # volume/comment on pds-registry-loader-harvest above.
   volume {
     name = "pds-data-staging"
 
@@ -694,9 +620,6 @@ resource "aws_ecs_task_definition" "pds-nucleus-s3-backlog-processor-task-defini
 
 
 
-# Detects images missing from ECR (e.g. pruned after a scan finding) so
-# null_resource.deploy_ecr_images below rebuilds/re-pushes them even when
-# none of its file-hash triggers changed. See check-ecr-images.sh.
 data "external" "ecr_image_check" {
   program = ["bash", "${path.module}/docker/check-ecr-images.sh", var.region]
 
@@ -718,9 +641,6 @@ resource "null_resource" "deploy_ecr_images" {
     config_init_dockerfile_hash    = filemd5("terraform-modules/ecs-ecr/docker/config-init/Dockerfile")
     deploy_script_hash             = filemd5("terraform-modules/ecs-ecr/docker/template-deploy-ecr-images.sh")
 
-    # Any of these flipping to/from "missing" (or changing digest) means
-    # at least one expected image isn't sitting in its repo anymore --
-    # rebuild/push everything again, same as a file-hash change would.
     config_init_image_check             = data.external.ecr_image_check.result.pds_nucleus_config_init
     s3_to_efs_copy_image_check          = data.external.ecr_image_check.result.pds_nucleus_s3_to_efs_copy
     registry_loader_harvest_image_check = data.external.ecr_image_check.result.pds_registry_loader_harvest

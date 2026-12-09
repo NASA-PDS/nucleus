@@ -204,7 +204,7 @@ variable "pds_registry_loader_harvest_cloudwatch_logs_group" {
 }
 
 variable "pds_registry_loader_harvest_version" {
-  description = "Git ref (branch or tag) of NASA-PDS/registry-loader to build the ECR image from (not a Docker Hub tag -- this image is built from source, not pulled)"
+  description = "Git ref (branch or tag) of NASA-PDS/registry-loader to build the harvest image from"
   type        = string
   default     = "main"
 }

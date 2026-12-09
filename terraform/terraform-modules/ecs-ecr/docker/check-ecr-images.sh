@@ -1,21 +1,4 @@
 #!/bin/bash
-# Terraform `external` data source program.
-#
-# Checks whether each ECR repo deployed by deploy-ecr-images.sh still has
-# its "latest" tag. Images can disappear outside of Terraform (e.g.
-# pruned after an image-scan finding) without any of the file hashes in
-# null_resource.deploy_ecr_images.triggers changing, which would otherwise
-# leave `terraform apply` with no signal that a rebuild/push is needed.
-# This data source's result is folded into that resource's triggers so a
-# missing image is treated the same as a changed Dockerfile.
-#
-# Per the `external` data source protocol: stdin (a JSON object, unused
-# here) is ignored, and exactly one JSON object of string:string is
-# printed to stdout on success. A missing image/repo is an *expected*
-# outcome here (reported as "missing"), not a failure; any other AWS CLI
-# error (credentials, throttling, etc.) is a real failure and propagates
-# as a non-zero exit so it surfaces in `terraform plan`/`apply` instead of
-# silently forcing an unwanted rebuild.
 
 set -euo pipefail
 

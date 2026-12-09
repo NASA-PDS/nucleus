@@ -89,11 +89,6 @@ module "ecs_ecr" {
   pds_nucleus_config_init_cloudwatch_logs_region   = var.region
   pds_nucleus_s3_to_efs_copy_cloudwatch_logs_group = var.pds_nucleus_s3_to_efs_copy_cloudwatch_logs_group
 
-  # Same postfixes passed to the product-copy-completion-checker module --
-  # used to build the aws_s3files_file_system resources that replace EFS
-  # as the "pds-data" volume's backing store, and give pds-validate/
-  # pds-registry-loader-harvest direct read-only access to the staging
-  # bucket. See docs/design/remove-efs-use-s3-directly.md.
   pds_nucleus_config_bucket_name_postfix  = var.pds_nucleus_config_bucket_name_postfix
   pds_nucleus_staging_bucket_name_postfix = var.pds_nucleus_staging_bucket_name_postfix
 
@@ -112,12 +107,6 @@ module "ecs_ecr" {
   nucleus_security_group_id = module.security-groups.nucleus_security_group_id
   tags                      = local.default_tags
 
-  # module.product-copy-completion-checker added: it creates the per-node
-  # config bucket (aws_s3_bucket.pds_nucleus_s3_config_bucket) that
-  # aws_s3files_file_system.pds_data wraps -- the bucket must exist before
-  # S3 Files can wrap it, but nothing in this module otherwise references
-  # that module's outputs, so without this depends_on Terraform would have
-  # no reason to order them relative to each other.
   depends_on = [module.common, module.iam, module.product-copy-completion-checker]
 
 

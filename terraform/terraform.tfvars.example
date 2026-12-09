@@ -31,7 +31,6 @@ pds_nucleus_opensearch_credential_relative_url   = "http://169.254.170.2$${AWS_C
 
 # Optional -- defaults to the public PDS registry search API if omitted.
 pds_registry_search_url_prefix                  = "https://pds.mcp.nasa.gov/api/search/1/products/"
-# Git ref (branch or tag) in NASA-PDS/registry-loader; built from source.
 pds_registry_loader_harvest_version             = "ecr-improvements"
 pds_validate_version                            = "latest"
 

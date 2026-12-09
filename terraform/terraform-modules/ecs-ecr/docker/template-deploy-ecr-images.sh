@@ -37,9 +37,6 @@ docker push "${ecs_registry}/pds-nucleus-s3-to-efs-copy:latest"
 cd - > /dev/null
 
 # --- Deploy pds-registry-loader-harvest ECR image ---
-# Built from source instead of pulled from Docker Hub, so the fixed
-# Dockerfile (Alpine+JRE) actually ships. registry_loader_version is now
-# a git ref (branch or tag), not a Docker Hub tag.
 echo "Building pds-registry-loader-harvest from NASA-PDS/registry-loader@${registry_loader_version} and pushing to ECR..."
 rm -rf /tmp/registry-loader-build
 git clone --depth 1 --branch "${registry_loader_version}" https://github.com/NASA-PDS/registry-loader.git /tmp/registry-loader-build

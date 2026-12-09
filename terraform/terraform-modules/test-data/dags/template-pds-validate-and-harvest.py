@@ -169,22 +169,8 @@ def list_products_in_batch(**context):
 
 list_products = list_products_in_batch()
 
-# -------------------------------------------------------------------
-# CONFIG INIT / CONFIG S3 TO EFS COPY -- REMOVED
-# -------------------------------------------------------------------
-# pds-validate/pds-registry-loader-harvest now mount the config bucket
-# and staging bucket directly (aws_s3files_file_system, see ecs_ecr.tf
-# and docs/design/remove-efs-use-s3-directly.md), so there's no longer
-# anything for a separate copy step to stage for them -- Validate/Harvest
-# read both buckets straight through their own task's mount.
-#
-# KNOWN GAP: this removes decompression along with the copy step.
-# pds-nucleus-s3-to-efs-copy's entrypoint used to funpack ".fz" files as
-# part of copying them; nothing does that anymore. Fine as long as every
-# batch's data files are already uncompressed (current assumption); a
-# real ".fz" file will fail until decompression is reintroduced
-# (most likely writing into the read-write config bucket mount, not the
-# read-only staging bucket mount -- see ecs_ecr.tf's KNOWN GAP comment).
+# KNOWN GAP: .fz files are not decompressed, so Validate/Harvest only find the
+# compressed file. Tracked in NASA-PDS/nucleus#245.
 
 # -------------------------------------------------------------------
 # VALIDATE
@@ -347,13 +333,6 @@ with TaskGroup(group_id="Harvest_Restart_On_Failure", dag=dag) as harvest_restar
         wait_for_completion=False,
         dag=dag,
     )
-
-# -------------------------------------------------------------------
-# CLEANUP -- REMOVED
-# -------------------------------------------------------------------
-# Nothing is copied into a shared location anymore (see the removed
-# CONFIG INIT / CONFIG S3 TO EFS COPY section above), so there's nothing
-# left for a DELETE cleanup step to remove.
 
 def _upsert_product_tracking(products):
     """Write the batch-completion facts (lidvid, statuses, registry URL) into
@@ -668,22 +647,8 @@ def generate_summary_report(**context):
     registry_confirmed = sum(1 for s in registry_status_by_name.values() if s == "confirmed")
     registry_not_found = sum(1 for s in registry_status_by_name.values() if s == "not_found")
     registry_unknown = sum(1 for s in registry_status_by_name.values() if s == "unknown")
-    # Every failure appended above this point is derived from XComs that
-    # earlier tasks already wrote and that will not change -- that's what
-    # makes AirflowFailException (no retry) correct for them below. Snapshot
-    # that set here, before the registry check (which is different -- see
-    # below) is added to `failures`.
     permanent_failures = list(failures)
 
-    # The actionable signal: harvest says this product is loaded/registered,
-    # but the live registry doesn't confirm it. Unlike every failure above,
-    # this one comes from a live network call made right now
-    # (verify_products_against_registry), not a static XCom -- the public
-    # registry search API can lag harvest's write by a few minutes before a
-    # freshly-loaded product becomes searchable. So it's kept out of
-    # `permanent_failures`: a retry of this task re-queries the registry and
-    # can legitimately succeed where the first attempt didn't, which is
-    # exactly what the DAG-level retry/backoff (see default_args) is for.
     registry_harvest_mismatch = sum(
         1
         for p in products
@@ -831,18 +796,6 @@ def generate_summary_report(**context):
     ti.xcom_push(key="report", value=format_human_report(summary, products))
     ti.xcom_push(key="products", value=products)
 
-    # Fail the run on a bad batch, now that everything above has been
-    # reported. Which exception type depends on whether any *permanent*
-    # failure is present (see where permanent_failures is captured, above):
-    #
-    # - If so, AirflowFailException (no retry): those failures are computed
-    #   from XComs that will not change, so the DAG-level retries would
-    #   replay the same failure five times to no purpose.
-    # - If the only failure is the registry-confirmation gap, a plain
-    #   AirflowException (retriable): that check is a live call made at
-    #   this task's run time, so letting the DAG's existing retry/backoff
-    #   (see default_args) retry it gives the registry time to catch up
-    #   and can legitimately turn a transient "unknown" into "confirmed".
     if failures and context["params"]["fail_on_data_integrity_error"]:
         message = (
             f"Batch {batch_number or dag_run_id} failed data integrity: "

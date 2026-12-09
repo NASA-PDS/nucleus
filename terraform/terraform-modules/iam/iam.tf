@@ -431,15 +431,6 @@ data "aws_iam_policy_document" "harvest_ecs_task_role_inline_policy" {
     ]
   }
 
-  # No S3 IAM grant needed here: pds-registry-loader-harvest-task-definition
-  # is a single container that only reads from the "pds-data" ECS volume
-  # (now an aws_s3files_file_system-backed mount instead of EFS). Mount
-  # authorization is via that file system's own resource policy (see
-  # aws_s3files_file_system_policy.pds_data in ecs_ecr.tf, which grants
-  # this role s3files:ClientMount/ClientWrite/ClientRootAccess directly),
-  # not via any identity-based S3 permission on this role -- confirmed via
-  # a standalone test task. Same as EFS before it: mounting never required
-  # an S3 IAM grant either way. See docs/design/remove-efs-use-s3-directly.md.
 
   statement {
     effect = "Allow"

@@ -24,12 +24,7 @@ def check_registry_status(lidvid: str, url_prefix: str, timeout: float = DEFAULT
     network failure or a 5xx says nothing about whether the registry has
     the product, so it must never be counted as a confirmed absence.
 
-    Every "unknown" is printed with the specific status code/exception
-    that caused it -- otherwise a genuine indexing-lag "not there yet"
-    and a network-level failure reaching the registry at all are
-    indistinguishable from the caller's side, which made a real incident
-    (see NASA-PDS/nucleus issue tracker, Nov 2026) impossible to diagnose
-    from the DAG logs alone.
+    Every "unknown" result is printed with its cause.
     """
     url = url_prefix + urllib.parse.quote(lidvid, safe="")
     try:
@@ -86,10 +81,6 @@ def verify_products_against_registry(
             try:
                 results[name] = future.result()
             except Exception as e:
-                # check_registry_status already catches and logs
-                # HTTPError/OSError itself -- reaching here means something
-                # it doesn't handle (a bug, not a network condition), so
-                # it's worth printing distinctly from the expected cases.
                 print(f"registry check unknown for {name}: unexpected {type(e).__name__}: {e}")
                 results[name] = "unknown"
 
