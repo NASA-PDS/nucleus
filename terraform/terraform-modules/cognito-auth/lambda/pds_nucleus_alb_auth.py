@@ -21,7 +21,10 @@ import urllib.parse
 import urllib.request
 from jose import jwt
 
-sts = boto3.client('sts')
+NETWORK_CONNECT_TIMEOUT = 5
+NETWORK_READ_TIMEOUT = 10
+
+sts = boto3.client('sts', config=Config(connect_timeout=NETWORK_CONNECT_TIMEOUT, read_timeout=NETWORK_READ_TIMEOUT))
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 ALB_COOKIE_NAME = os.getenv('ALB_COOKIE_NAME','AWSELBAuthSessionCookie').strip()
@@ -90,7 +93,7 @@ if not COGNITO_GROUP_TO_ROLE_MAP:
 keys_url = 'https://cognito-idp.{}.amazonaws.com/{}/.well-known/jwks.json'.format(AWS_REGION, COGNITO_USER_POOL_ID)
 
 #  Download the public keys only on cold start instead of re-downloading the public keys every time
-with urllib.request.urlopen(keys_url) as f:
+with urllib.request.urlopen(keys_url, timeout=NETWORK_READ_TIMEOUT) as f:
     response = f.read()
 jsonWebKeys = json.loads(response.decode('utf-8'))['keys']
 
@@ -210,7 +213,7 @@ def get_mwaa_client(role_arn, user):
     try:
         response = sts.assume_role(RoleArn=role_arn, RoleSessionName=user, DurationSeconds=900)
         credentials = response.get('Credentials')
-        config = Config(user_agent=user)
+        config = Config(user_agent=user, connect_timeout=NETWORK_CONNECT_TIMEOUT, read_timeout=NETWORK_READ_TIMEOUT)
 
         mwaa = boto3.client(
             'mwaa',
@@ -800,7 +803,7 @@ def validate_jwt_and_get_jwt_claims(encoded_jwt, token_type):
             if alg not in ALLOWED_ALGORITHMS_OIDC_DATA:
                 raise ValueError(f"Unexpected algorithm for oidc-data: {alg}. Expected one of {ALLOWED_ALGORITHMS_OIDC_DATA}")
             url = 'https://public-keys.auth.elb.' + AWS_REGION + '.amazonaws.com/' + kid
-            req = requests.get(url)
+            req = requests.get(url, timeout=(NETWORK_CONNECT_TIMEOUT, NETWORK_READ_TIMEOUT))
             pub_key = req.text
             allowed_algorithms = ALLOWED_ALGORITHMS_OIDC_DATA
 
