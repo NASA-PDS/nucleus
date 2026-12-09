@@ -60,10 +60,10 @@ COPY --from=aws-builder /usr/local/aws-cli /usr/local/aws-cli
 RUN ln -s /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws
 
 COPY --from=builder /cfitsio-4.4.0/funpack /cfitsio-4.4.0/funpack
-COPY --from=builder /cfitsio-4.4.0/lib /cfitsio-4.4.0/lib
+COPY --from=builder /usr/local/lib/libcfitsio.so* /usr/local/lib
 
 ENV PATH="$PATH:/cfitsio-4.4.0"
-ENV LD_LIBRARY_PATH="/cfitsio-4.4.0/lib"
+ENV LD_LIBRARY_PATH="/usr/local/lib"
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["bash", "/usr/local/bin/entrypoint.sh"]
