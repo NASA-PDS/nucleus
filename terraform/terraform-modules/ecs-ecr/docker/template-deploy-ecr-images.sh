@@ -51,8 +51,8 @@ rm -rf /tmp/registry-loader-build
 
 # Deploy pds-validate ECR image
 echo "Pulling nasapds/validate and pushing to ECR repo pds-validate..."
-docker image pull --platform linux/amd64 nasapds/validate:${validate_version}
-docker tag nasapds/validate:${validate_version} "${ecs_registry}/pds-validate:latest"
+docker image pull --platform linux/amd64 "nasapds/validate:${validate_version}"
+docker tag "nasapds/validate:${validate_version}" "${ecs_registry}/pds-validate:latest"
 docker push "${ecs_registry}/pds-validate:latest"
 
 # Deploy pds-nucleus-tools-java ECR image

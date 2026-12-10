@@ -132,9 +132,15 @@ variable "tags" {
 }
 
 variable "pds_registry_loader_harvest_version" {
-  description = "Git ref (branch or tag) of NASA-PDS/registry-loader to build the harvest image from"
+  description = "Git ref (branch, tag or commit SHA) of NASA-PDS/registry-loader to build the harvest image from"
   type        = string
   default     = "main"
+  # Interpolated into the generated deploy script, so allow only git ref
+  # characters (no shell metacharacters).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$", var.pds_registry_loader_harvest_version)) && !strcontains(var.pds_registry_loader_harvest_version, "..")
+    error_message = "pds_registry_loader_harvest_version must be a branch, tag or commit SHA using only letters, digits, '.', '_', '-' and '/'."
+  }
 }
 
 variable "pds_registry_loader_harvest_commit" {
@@ -151,6 +157,12 @@ variable "pds_validate_version" {
   description = "Docker image version tag for nasapds/validate"
   type        = string
   default     = "latest"
+  # Interpolated into the generated deploy script, so allow only Docker tag
+  # characters (no shell metacharacters).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.pds_validate_version))
+    error_message = "pds_validate_version must be a Docker image tag: letters, digits, '_', '.' and '-' (max 128 characters)."
+  }
 }
 
 variable "pds_nucleus_config_bucket_name_postfix" {
