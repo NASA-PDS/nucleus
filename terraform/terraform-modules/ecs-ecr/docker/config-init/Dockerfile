@@ -41,10 +41,22 @@ FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e7436
 
 # bash is already in Debian images (essential package); installed explicitly
 # because the entrypoint needs it.
-RUN apt-get update && apt-get -y upgrade && apt-get -y install --no-install-recommends bash && apt-get clean && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get -y upgrade \
+    && apt-get -y install --no-install-recommends bash \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /usr/local/aws-cli /usr/local/aws-cli
 RUN ln -s /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+
+# Run as non-root (the AWS CLI needs a writable home for its cache).
+# Note: this image only writes to the mount, and objects written outside
+# S3 Files show up as root:root 644, so its COPY/DELETE would fail as this
+# user. No DAG uses this image after the S3 Files change.
+RUN useradd --create-home --uid 10001 --user-group nucleus
+USER nucleus
+
 ENTRYPOINT ["bash", "/usr/local/bin/entrypoint.sh"]

@@ -39,7 +39,12 @@ ENV CFITSIO_IMAGE_PATH https://heasarc.gsfc.nasa.gov/FTP/software/fitsio/c/cfits
 ADD $CFITSIO_IMAGE_PATH cfitsio-4.4.0.tar.gz
 # Explicit --prefix: CFITSIO's configure otherwise installs into its own source
 # directory (/cfitsio-4.4.0/lib), not /usr/local.
-RUN tar xvf cfitsio-4.4.0.tar.gz && cd /cfitsio-4.4.0 && ./configure --prefix=/usr/local && make && make install && make funpack
+RUN tar xvf cfitsio-4.4.0.tar.gz \
+    && cd /cfitsio-4.4.0 \
+    && ./configure --prefix=/usr/local \
+    && make \
+    && make install \
+    && make funpack
 
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261204.0 AS aws-builder
 
@@ -67,4 +72,12 @@ COPY --from=builder /usr/local/lib/libcfitsio.so* /usr/local/lib/
 RUN ldconfig && ! ldd /usr/local/bin/funpack | grep -q "not found"
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+
+# Run as non-root (the AWS CLI needs a writable home for its cache).
+# ARCHIVE only reads the mount (objects written outside S3 Files show up as
+# root:root 644, which this user can read) and copies S3 to S3. COPY/DELETE
+# write under /mnt/data and would fail as this user; no DAG uses them.
+RUN useradd --create-home --uid 10001 --user-group nucleus
+USER nucleus
+
 ENTRYPOINT ["bash", "/usr/local/bin/entrypoint.sh"]
