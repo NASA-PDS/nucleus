@@ -36,18 +36,26 @@ docker tag pds-nucleus-s3-to-efs-copy:latest "${ecs_registry}/pds-nucleus-s3-to-
 docker push "${ecs_registry}/pds-nucleus-s3-to-efs-copy:latest"
 cd - > /dev/null
 
-# --- Deploy pre-built images from public registry ---
-
-# Deploy pds-registry-loader-harvest ECR image
-echo "Pulling nasapds/registry-loader and pushing to ECR repo pds-registry-loader-harvest..."
-docker image pull --platform linux/amd64 nasapds/registry-loader:${registry_loader_version}
-docker tag nasapds/registry-loader:${registry_loader_version} "${ecs_registry}/pds-registry-loader-harvest:latest"
+# --- Deploy pds-registry-loader-harvest ECR image ---
+echo "Building pds-registry-loader-harvest from NASA-PDS/registry-loader@${registry_loader_version} (commit ${registry_loader_commit}) and pushing to ECR..."
+# Build in a unique directory, removed on exit, so concurrent applies on the
+# same host cannot clobber each other's checkout. ($build_dir has no braces so
+# Terraform's template rendering leaves it alone.)
+build_dir="$(mktemp -d)"
+trap 'rm -rf "$build_dir"' EXIT
+# Check out the exact commit Terraform resolved at plan time, so the build
+# matches the plan even if the branch moves in between.
+git init -q "$build_dir"
+git -C "$build_dir" fetch -q --depth 1 https://github.com/NASA-PDS/registry-loader.git "${registry_loader_commit}"
+git -C "$build_dir" checkout -q FETCH_HEAD
+docker build --platform linux/amd64 -f "$build_dir/docker/Dockerfile" --target full -t pds-registry-loader-harvest "$build_dir"
+docker tag pds-registry-loader-harvest:latest "${ecs_registry}/pds-registry-loader-harvest:latest"
 docker push "${ecs_registry}/pds-registry-loader-harvest:latest"
 
 # Deploy pds-validate ECR image
 echo "Pulling nasapds/validate and pushing to ECR repo pds-validate..."
-docker image pull --platform linux/amd64 nasapds/validate:${validate_version}
-docker tag nasapds/validate:${validate_version} "${ecs_registry}/pds-validate:latest"
+docker image pull --platform linux/amd64 "nasapds/validate:${validate_version}"
+docker tag "nasapds/validate:${validate_version}" "${ecs_registry}/pds-validate:latest"
 docker push "${ecs_registry}/pds-validate:latest"
 
 # Deploy pds-nucleus-tools-java ECR image

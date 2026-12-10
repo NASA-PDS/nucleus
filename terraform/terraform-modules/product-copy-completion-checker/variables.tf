@@ -135,7 +135,7 @@ variable "pds_nucleus_harvest_replace_prefix_with_list" {
 }
 
 variable "pds_nucleus_harvest_replace_prefix_list" {
-  description = "List of EFS path prefixes to replace in harvest config, one per data source (e.g. /mnt/data/pds-img-staging-dev/lroc)"
+  description = "List of mount path prefixes to replace in harvest config, one per data source (e.g. /mnt/data/pds-img-staging-dev/lroc)"
   type        = list(string)
 
   validation {

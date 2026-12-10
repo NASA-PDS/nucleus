@@ -23,9 +23,17 @@ variable "vpc_cidr" {
 }
 
 variable "subnet_ids" {
-  description = "Subnet IDs"
+  description = "Exactly two private subnet IDs in different Availability Zones (MWAA requires two, and the S3 Files mount targets are created in these two)"
   type        = list(string)
   sensitive   = true
+
+  # ECS tasks run in any of these subnets, and S3 Files mount targets exist
+  # only in subnet_ids[0] and [1]. A third subnet would get tasks with no
+  # mount target.
+  validation {
+    condition     = length(var.subnet_ids) == 2
+    error_message = "subnet_ids must contain exactly two subnets (in different Availability Zones)."
+  }
 }
 
 variable "auth_alb_subnet_ids" {
@@ -166,12 +174,27 @@ variable "pds_nucleus_harvest_replace_prefix_with_list" {
 }
 
 variable "pds_nucleus_harvest_replace_prefix_list" {
-  description = "List of EFS path prefixes to replace in harvest config, one per data source (e.g. /mnt/data/pds-img-staging-dev/lroc). Required: must have one entry per pds_data_source_names entry, or the product-copy-completion-checker Lambda will fail with an index-out-of-range error at apply/runtime."
+  description = "List of mount path prefixes to replace in harvest config, one per data source: /mnt/data/<staging bucket name>[/<subpath>], where the node's staging bucket is mounted (e.g. /mnt/data/pds-img-staging-dev/lroc). Required: must have one entry per pds_data_source_names entry, or the product-copy-completion-checker Lambda will fail with an index-out-of-range error at apply/runtime."
   type        = list(string)
 
   validation {
     condition     = length(var.pds_nucleus_harvest_replace_prefix_list) == length(var.pds_data_source_names)
     error_message = "pds_nucleus_harvest_replace_prefix_list must have exactly one entry per pds_data_source_names entry."
+  }
+
+  # Each prefix must sit under its node's staging mount, /mnt/data/<node>-<staging postfix>,
+  # or harvest won't rewrite the file paths and publishes wrong URLs. Plain string
+  # comparison, not a regex, so dots in a bucket name are matched literally.
+  validation {
+    condition = alltrue([
+      for i, prefix in var.pds_nucleus_harvest_replace_prefix_list :
+      try(
+        prefix == "/mnt/data/${lower(replace(var.pds_data_source_node_names[i], "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}" ||
+        startswith(prefix, "/mnt/data/${lower(replace(var.pds_data_source_node_names[i], "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}/"),
+        false
+      )
+    ])
+    error_message = "Each pds_nucleus_harvest_replace_prefix_list entry must start with /mnt/data/<node>-<pds_nucleus_staging_bucket_name_postfix> for its data source's node (pds_data_source_node_names), the path where that node's staging bucket is mounted."
   }
 }
 
@@ -204,15 +227,27 @@ variable "pds_registry_loader_harvest_cloudwatch_logs_group" {
 }
 
 variable "pds_registry_loader_harvest_version" {
-  description = "Docker image version tag for nasapds/registry-loader"
+  description = "Git ref (branch, tag or commit SHA) of NASA-PDS/registry-loader to build the harvest image from"
   type        = string
-  default     = "latest"
+  default     = "main"
+  # Interpolated into the generated deploy script, so allow only git ref
+  # characters (no shell metacharacters).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$", var.pds_registry_loader_harvest_version)) && !strcontains(var.pds_registry_loader_harvest_version, "..")
+    error_message = "pds_registry_loader_harvest_version must be a branch, tag or commit SHA using only letters, digits, '.', '_', '-' and '/'."
+  }
 }
 
 variable "pds_validate_version" {
   description = "Docker image version tag for nasapds/validate"
   type        = string
   default     = "latest"
+  # Interpolated into the generated deploy script, so allow only Docker tag
+  # characters (no shell metacharacters).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.pds_validate_version))
+    error_message = "pds_validate_version must be a Docker image tag: letters, digits, '_', '.' and '-' (max 128 characters)."
+  }
 }
 
 variable "pds_validate_cloudwatch_logs_group" {

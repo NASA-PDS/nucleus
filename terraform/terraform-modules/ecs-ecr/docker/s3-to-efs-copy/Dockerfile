@@ -28,22 +28,54 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-FROM public.ecr.aws/amazonlinux/amazonlinux:latest
-RUN yum -y install unzip && yum -y install make && yum -y install tar && yum -y groupinstall 'Development Tools'
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261204.0@sha256:3e7b0ffe7af430d7af252a12ecb419209afb008e3a3552fab7474ae3e513bbda AS builder
 
-# Install aws
-RUN curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-RUN unzip awscliv2.zip
-RUN /aws/install
-RUN rm -rf aws*
+RUN yum -y install make tar \
+    && yum -y groupinstall 'Development Tools' \
+    && yum -y clean all
 
-# Install funpack
 ENV CFITSIO_IMAGE_PATH https://heasarc.gsfc.nasa.gov/FTP/software/fitsio/c/cfitsio-4.4.0.tar.gz
 ADD $CFITSIO_IMAGE_PATH cfitsio-4.4.0.tar.gz
-RUN tar xvf cfitsio-4.4.0.tar.gz  && cd /cfitsio-4.4.0 && ./configure && make && make install && make funpack
+# Explicit --prefix: CFITSIO's configure otherwise installs into its own source
+# directory (/cfitsio-4.4.0/lib), not /usr/local.
+RUN tar xvf cfitsio-4.4.0.tar.gz \
+    && cd /cfitsio-4.4.0 \
+    && ./configure --prefix=/usr/local \
+    && make \
+    && make install \
+    && make funpack
 
-ENV PATH="$PATH:/cfitsio-4.4.0"
-ENV LD_LIBRARY_PATH="/cfitsio-4.4.0/lib"
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261204.0@sha256:3e7b0ffe7af430d7af252a12ecb419209afb008e3a3552fab7474ae3e513bbda AS aws-builder
+
+RUN yum -y install unzip \
+    && curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" \
+    && unzip awscliv2.zip \
+    && /aws/install \
+    && rm -rf aws*
+
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+RUN apt-get update \
+    && apt-get -y upgrade \
+    && apt-get -y install --no-install-recommends bash libbrotli1 zlib1g \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=aws-builder /usr/local/aws-cli /usr/local/aws-cli
+RUN ln -s /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws
+
+COPY --from=builder /cfitsio-4.4.0/funpack /usr/local/bin/funpack
+COPY --from=builder /usr/local/lib/libcfitsio.so* /usr/local/lib/
+# Fail the build if funpack can't find its shared libraries.
+RUN ldconfig && ! ldd /usr/local/bin/funpack | grep -q "not found"
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+
+# Run as non-root (the AWS CLI needs a writable home for its cache).
+# ARCHIVE only reads the mount (objects written outside S3 Files show up as
+# root:root 644, which this user can read) and copies S3 to S3. COPY/DELETE
+# write under /mnt/data and would fail as this user; no DAG uses them.
+RUN useradd --create-home --uid 10001 --user-group nucleus
+USER nucleus
+
 ENTRYPOINT ["bash", "/usr/local/bin/entrypoint.sh"]

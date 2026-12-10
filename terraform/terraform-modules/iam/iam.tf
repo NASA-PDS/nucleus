@@ -300,19 +300,6 @@ data "aws_iam_policy_document" "ecs_task_role_inline_policy" {
   statement {
     effect = "Allow"
     actions = [
-      "elasticfilesystem:DescribeMountTargets",
-      "elasticfilesystem:ClientMount",
-      "elasticfilesystem:ClientWrite",
-      "elasticfilesystem:ClientRootAccess"
-    ]
-    resources = [
-      "arn:aws:elasticfilesystem:*:${data.aws_caller_identity.current.account_id}:file-system/pds-nucleus*-${var.pds_node_names[count.index]}"
-    ]
-  }
-
-  statement {
-    effect = "Allow"
-    actions = [
       "logs:CreateLogStream",
       "logs:CreateLogGroup",
       "logs:PutLogEvents"
@@ -357,7 +344,6 @@ data "aws_iam_policy_document" "ecs_task_role_inline_policy" {
     resources = [
       "arn:aws:s3:::${lower(replace(var.pds_node_names[count.index], "_", "-"))}-archive*",
       "arn:aws:s3:::${lower(replace(var.pds_node_names[count.index], "_", "-"))}-archive*/*",
-      "arn:aws:s3:::${lower(replace(var.pds_node_names[count.index], "_", "-"))}-conf*/*",
     ]
   }
 
@@ -369,6 +355,25 @@ data "aws_iam_policy_document" "ecs_task_role_inline_policy" {
     resources = [
       "arn:aws:sqs:${var.region}:${data.aws_caller_identity.current.account_id}:pds-nucleus-*-${var.pds_node_names[count.index]}"
     ]
+  }
+
+  source_policy_documents = [data.aws_iam_policy_document.s3files_task_client.json]
+}
+
+# S3 Files client access for ECS task roles. Mount/read only: write and root
+# access to the pds-data file system come from its file system policy
+# (ecs_ecr.tf), so the staging file system stays read-only. Scoped by account
+# and region, not file system ARN: the file systems are created after this
+# module, in module.ecs_ecr.
+data "aws_iam_policy_document" "s3files_task_client" {
+  statement {
+    sid    = "S3FilesClientMount"
+    effect = "Allow"
+    actions = [
+      "s3files:ClientMount",
+      "s3files:GetFileSystem",
+    ]
+    resources = ["arn:aws:s3files:${var.region}:${data.aws_caller_identity.current.account_id}:file-system/*"]
   }
 }
 
@@ -435,19 +440,6 @@ data "aws_iam_policy_document" "harvest_ecs_task_role_inline_policy" {
   statement {
     effect = "Allow"
     actions = [
-      "elasticfilesystem:DescribeMountTargets",
-      "elasticfilesystem:ClientMount",
-      "elasticfilesystem:ClientWrite",
-      "elasticfilesystem:ClientRootAccess"
-    ]
-    resources = [
-      "arn:aws:elasticfilesystem:*:${data.aws_caller_identity.current.account_id}:file-system/pds-nucleus*-${var.pds_node_names[count.index]}"
-    ]
-  }
-
-  statement {
-    effect = "Allow"
-    actions = [
       "logs:CreateLogStream",
       "logs:CreateLogGroup",
       "logs:PutLogEvents"
@@ -456,6 +448,7 @@ data "aws_iam_policy_document" "harvest_ecs_task_role_inline_policy" {
       "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:log-group:/pds/ecs/harvest-${var.pds_node_names[count.index]}:log-stream:ecs/pds-registry-loader-harvest/*"
     ]
   }
+
 
   statement {
     effect = "Allow"
@@ -476,6 +469,8 @@ data "aws_iam_policy_document" "harvest_ecs_task_role_inline_policy" {
       "arn:aws:aoss:${var.region}:${data.aws_caller_identity.current.account_id}:dashboards/default"
     ]
   }
+
+  source_policy_documents = [data.aws_iam_policy_document.s3files_task_client.json]
 }
 
 # IAM Policy Document for Assume Role
@@ -949,9 +944,201 @@ resource "aws_iam_role" "pds_nucleus_lambda_execution_role" {
 
 ###########################################################
 #
+# IAM Roles and policies used by S3 Files (ecs-ecr module)
+#
+###########################################################
+
+locals {
+  pds_nucleus_config_bucket_names = [
+    for node in var.pds_node_names :
+    "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_config_bucket_name_postfix}"
+  ]
+  pds_nucleus_staging_bucket_names = [
+    for node in var.pds_node_names :
+    "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}"
+  ]
+}
+
+# elasticfilesystem.amazonaws.com is the documented S3 Files service principal:
+# https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-prereq-policies.html
+# The conditions limit it to S3 Files file systems in this account.
+data "aws_iam_policy_document" "s3files_access_role_assume_role" {
+  statement {
+    sid    = "AllowS3FilesAssumeRole"
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["elasticfilesystem.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:s3files:${var.region}:${data.aws_caller_identity.current.account_id}:file-system/*"]
+    }
+  }
+}
+
+# EventBridge statements shared by both S3 Files roles. S3 Files creates and
+# manages DO-NOT-DELETE-S3-Files* rules to detect bucket changes. Per
+# https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-prereq-policies.html
+data "aws_iam_policy_document" "s3files_eventbridge" {
+  statement {
+    sid    = "EventBridgeManage"
+    effect = "Allow"
+    actions = [
+      "events:DeleteRule",
+      "events:DisableRule",
+      "events:EnableRule",
+      "events:PutRule",
+      "events:PutTargets",
+      "events:RemoveTargets",
+    ]
+    resources = ["arn:aws:events:*:*:rule/DO-NOT-DELETE-S3-Files*"]
+    condition {
+      test     = "StringEquals"
+      variable = "events:ManagedBy"
+      values   = ["elasticfilesystem.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid    = "EventBridgeRead"
+    effect = "Allow"
+    actions = [
+      "events:DescribeRule",
+      "events:ListTargetsByRule",
+    ]
+    resources = ["arn:aws:events:*:*:rule/*"]
+  }
+
+  # ListRules and ListRuleNamesByTarget support no resource types, so they
+  # only work with Resource = "*".
+  statement {
+    sid    = "EventBridgeList"
+    effect = "Allow"
+    actions = [
+      "events:ListRuleNamesByTarget",
+      "events:ListRules",
+    ]
+    resources = ["*"]
+  }
+}
+
+# Read/write: S3 Files syncs writes from the pds-data mount back to the bucket.
+# Wildcards (GetObject*, ...) cover the versioned actions S3 Files uses.
+data "aws_iam_policy_document" "s3files_access_role_policy" {
+  count = length(var.pds_node_names)
+
+  source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge.json]
+
+  statement {
+    sid    = "S3BucketPermissions"
+    effect = "Allow"
+    actions = [
+      "s3:GetBucketLocation",
+      "s3:ListBucket",
+      "s3:ListBucketMultipartUploads",
+      "s3:ListBucketVersions",
+    ]
+    resources = ["arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}"]
+  }
+
+  statement {
+    sid    = "S3ObjectPermissions"
+    effect = "Allow"
+    actions = [
+      "s3:AbortMultipartUpload",
+      "s3:DeleteObject*",
+      "s3:GetObject*",
+      "s3:List*",
+      "s3:PutObject*",
+    ]
+    resources = ["arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}/*"]
+  }
+}
+
+# Named pds-nucleus-s3files-* (not pds_nucleus_*). DEVELOPER_IAM_POLICY.md grants
+# iam:GetRole/iam:PassRole on this prefix. Renaming would replace the role and the
+# S3 Files file systems that reference it.
+resource "aws_iam_role" "s3files_access_role" {
+  count = length(var.pds_node_names)
+
+  name                 = "pds-nucleus-s3files-access-role-${var.pds_node_names[count.index]}"
+  assume_role_policy   = data.aws_iam_policy_document.s3files_access_role_assume_role.json
+  permissions_boundary = data.aws_iam_policy.mcp_operator_policy.arn
+
+  inline_policy {
+    name   = "pds-nucleus-s3files-access-policy"
+    policy = data.aws_iam_policy_document.s3files_access_role_policy[count.index].json
+  }
+
+  tags = var.tags
+}
+
+# Read-only: the staging volume is mounted read-only. GetObject* includes
+# s3:GetObjectVersion, which HeadObject on a version ID requires. Its absence
+# likely caused the earlier s3:HeadObject denial on CreateFileSystem.
+data "aws_iam_policy_document" "s3files_staging_access_role_policy" {
+  count = length(var.pds_node_names)
+
+  source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge.json]
+
+  statement {
+    sid    = "S3BucketReadPermissions"
+    effect = "Allow"
+    actions = [
+      "s3:GetBucketLocation",
+      "s3:ListBucket",
+      "s3:ListBucketMultipartUploads",
+      "s3:ListBucketVersions",
+    ]
+    resources = ["arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}"]
+  }
+
+  statement {
+    sid       = "S3ObjectReadPermissions"
+    effect    = "Allow"
+    actions   = ["s3:GetObject*", "s3:List*"]
+    resources = ["arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}/*"]
+  }
+}
+
+resource "aws_iam_role" "s3files_staging_access_role" {
+  count = length(var.pds_node_names)
+
+  name                 = "pds-nucleus-s3files-staging-access-role-${var.pds_node_names[count.index]}"
+  assume_role_policy   = data.aws_iam_policy_document.s3files_access_role_assume_role.json
+  permissions_boundary = data.aws_iam_policy.mcp_operator_policy.arn
+
+  inline_policy {
+    name   = "pds-nucleus-s3files-staging-access-policy"
+    policy = data.aws_iam_policy_document.s3files_staging_access_role_policy[count.index].json
+  }
+
+  tags = var.tags
+}
+
+
+###########################################################
+#
 # Outputs
 #
 ###########################################################
+
+output "pds_nucleus_s3files_access_role_arns" {
+  value = aws_iam_role.s3files_access_role.*.arn
+}
+
+output "pds_nucleus_s3files_staging_access_role_arns" {
+  value = aws_iam_role.s3files_staging_access_role.*.arn
+}
 
 output "pds_nucleus_alb_auth_lambda_execution_role_arn" {
   value = aws_iam_role.pds_nucleus_alb_auth_lambda_execution_role.arn
