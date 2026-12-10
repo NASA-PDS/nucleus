@@ -43,9 +43,11 @@ python3 --version
 6. A VPC and exactly two private subnets in different Availability Zones should be available on AWS (obtain the VPC ID and subnet IDs
 from AWS console or from the AWS system admin team of your AWS account)
 
-7. Each node's existing S3 staging bucket (`<node>-<pds_nucleus_staging_bucket_name_postfix>`) must have S3 Versioning enabled and use
-SSE-S3 or SSE-KMS encryption. S3 Files requires both to mount the bucket; Terraform doesn't manage the staging buckets, so this is not
-set automatically. The config buckets are created with versioning by Terraform.
+7. Each node's existing S3 staging bucket (`<node>-<pds_nucleus_staging_bucket_name_postfix>`) must have S3 Versioning enabled (S3 Files
+requires it; `terraform plan` fails if it isn't) and use SSE-S3 encryption. Terraform doesn't manage the staging buckets, so neither is set
+automatically. SSE-KMS with a customer managed key is not supported out of the box: the S3 Files staging role
+(`pds-nucleus-s3files-staging-*`) has no KMS permissions, so that key's policy would have to allow the role `kms:Decrypt`. The config
+buckets are created by Terraform with versioning and S3's default SSE-S3 encryption.
 
 8. Docker service is installed and running (Instructions to install Docker: [https://docs.docker.com/engine/install/](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-docker.html))
 
