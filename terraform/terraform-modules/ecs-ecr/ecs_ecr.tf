@@ -144,6 +144,50 @@ resource "aws_s3files_file_system_policy" "pds_staging" {
   policy         = data.aws_iam_policy_document.s3files_staging_file_system_policy[count.index].json
 }
 
+data "aws_iam_policy_document" "s3files_task_access" {
+  count = length(var.pds_node_names)
+
+  statement {
+    actions = [
+      "s3files:ClientMount",
+      "s3files:ClientWrite",
+      "s3files:ClientRootAccess",
+    ]
+    resources = [aws_s3files_file_system.pds_data[count.index].arn]
+  }
+
+  statement {
+    actions   = ["s3files:ClientMount"]
+    resources = [aws_s3files_file_system.pds_staging[count.index].arn]
+  }
+
+  statement {
+    actions = ["s3files:GetFileSystem"]
+    resources = [
+      aws_s3files_file_system.pds_data[count.index].arn,
+      aws_s3files_file_system.pds_staging[count.index].arn,
+    ]
+  }
+}
+
+resource "aws_iam_policy" "s3files_task_access" {
+  count  = length(var.pds_node_names)
+  name   = "pds_nucleus_s3files_task_access-${var.pds_node_names[count.index]}"
+  policy = data.aws_iam_policy_document.s3files_task_access[count.index].json
+}
+
+resource "aws_iam_role_policy_attachment" "s3files_ecs_task_access" {
+  count      = length(var.pds_node_names)
+  role       = element(reverse(split("/", var.pds_nucleus_ecs_task_role_arns[count.index])), 0)
+  policy_arn = aws_iam_policy.s3files_task_access[count.index].arn
+}
+
+resource "aws_iam_role_policy_attachment" "s3files_harvest_task_access" {
+  count      = length(var.pds_node_names)
+  role       = element(reverse(split("/", var.pds_nucleus_harvest_ecs_task_role_arns[count.index])), 0)
+  policy_arn = aws_iam_policy.s3files_task_access[count.index].arn
+}
+
 #------------------------------------
 # ECR Repositories
 #------------------------------------
@@ -272,6 +316,7 @@ resource "aws_ecs_task_definition" "pds-registry-loader-harvest" {
 
   depends_on = [
     data.template_file.pds-registry-loader-harvest-containers-json-template,
+    aws_iam_role_policy_attachment.s3files_harvest_task_access,
     aws_s3files_mount_target.pds_data_0,
     aws_s3files_mount_target.pds_data_1,
     aws_s3files_file_system_policy.pds_data,
@@ -344,6 +389,7 @@ resource "aws_ecs_task_definition" "pds-validate-task-definition" {
 
   depends_on = [
     data.template_file.pds-validate-containers-json-template,
+    aws_iam_role_policy_attachment.s3files_ecs_task_access,
     aws_s3files_mount_target.pds_data_0,
     aws_s3files_mount_target.pds_data_1,
     aws_s3files_file_system_policy.pds_data,
