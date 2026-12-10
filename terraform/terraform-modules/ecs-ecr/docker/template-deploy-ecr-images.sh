@@ -38,16 +38,19 @@ cd - > /dev/null
 
 # --- Deploy pds-registry-loader-harvest ECR image ---
 echo "Building pds-registry-loader-harvest from NASA-PDS/registry-loader@${registry_loader_version} (commit ${registry_loader_commit}) and pushing to ECR..."
-rm -rf /tmp/registry-loader-build
+# Build in a unique directory, removed on exit, so concurrent applies on the
+# same host cannot clobber each other's checkout. ($build_dir has no braces so
+# Terraform's template rendering leaves it alone.)
+build_dir="$(mktemp -d)"
+trap 'rm -rf "$build_dir"' EXIT
 # Check out the exact commit Terraform resolved at plan time, so the build
 # matches the plan even if the branch moves in between.
-git init -q /tmp/registry-loader-build
-git -C /tmp/registry-loader-build fetch -q --depth 1 https://github.com/NASA-PDS/registry-loader.git "${registry_loader_commit}"
-git -C /tmp/registry-loader-build checkout -q FETCH_HEAD
-docker build --platform linux/amd64 -f /tmp/registry-loader-build/docker/Dockerfile --target full -t pds-registry-loader-harvest /tmp/registry-loader-build
+git init -q "$build_dir"
+git -C "$build_dir" fetch -q --depth 1 https://github.com/NASA-PDS/registry-loader.git "${registry_loader_commit}"
+git -C "$build_dir" checkout -q FETCH_HEAD
+docker build --platform linux/amd64 -f "$build_dir/docker/Dockerfile" --target full -t pds-registry-loader-harvest "$build_dir"
 docker tag pds-registry-loader-harvest:latest "${ecs_registry}/pds-registry-loader-harvest:latest"
 docker push "${ecs_registry}/pds-registry-loader-harvest:latest"
-rm -rf /tmp/registry-loader-build
 
 # Deploy pds-validate ECR image
 echo "Pulling nasapds/validate and pushing to ECR repo pds-validate..."
