@@ -28,10 +28,9 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261204.0 AS builder
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261204.0@sha256:3e7b0ffe7af430d7af252a12ecb419209afb008e3a3552fab7474ae3e513bbda AS builder
 
-RUN yum -y update \
-    && yum -y install make tar \
+RUN yum -y install make tar \
     && yum -y groupinstall 'Development Tools' \
     && yum -y clean all
 
@@ -46,10 +45,9 @@ RUN tar xvf cfitsio-4.4.0.tar.gz \
     && make install \
     && make funpack
 
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261204.0 AS aws-builder
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261204.0@sha256:3e7b0ffe7af430d7af252a12ecb419209afb008e3a3552fab7474ae3e513bbda AS aws-builder
 
-RUN yum -y update \
-    && yum -y install unzip \
+RUN yum -y install unzip \
     && curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" \
     && unzip awscliv2.zip \
     && /aws/install \

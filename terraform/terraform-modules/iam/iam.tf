@@ -1014,11 +1014,21 @@ data "aws_iam_policy_document" "s3files_eventbridge" {
     effect = "Allow"
     actions = [
       "events:DescribeRule",
-      "events:ListRuleNamesByTarget",
-      "events:ListRules",
       "events:ListTargetsByRule",
     ]
     resources = ["arn:aws:events:*:*:rule/*"]
+  }
+
+  # ListRules and ListRuleNamesByTarget support no resource types, so they
+  # only work with Resource = "*".
+  statement {
+    sid    = "EventBridgeList"
+    effect = "Allow"
+    actions = [
+      "events:ListRuleNamesByTarget",
+      "events:ListRules",
+    ]
+    resources = ["*"]
   }
 }
 
