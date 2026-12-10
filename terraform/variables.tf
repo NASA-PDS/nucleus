@@ -175,14 +175,16 @@ variable "pds_nucleus_harvest_replace_prefix_list" {
   }
 
   # Each prefix must sit under its node's staging mount, /mnt/data/<node>-<staging postfix>,
-  # or harvest won't rewrite the file paths and publishes wrong URLs.
+  # or harvest won't rewrite the file paths and publishes wrong URLs. Plain string
+  # comparison, not a regex, so dots in a bucket name are matched literally.
   validation {
     condition = alltrue([
       for i, prefix in var.pds_nucleus_harvest_replace_prefix_list :
-      can(regex(
-        "^/mnt/data/${lower(replace(var.pds_data_source_node_names[i], "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}(/|$)",
-        prefix
-      ))
+      try(
+        prefix == "/mnt/data/${lower(replace(var.pds_data_source_node_names[i], "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}" ||
+        startswith(prefix, "/mnt/data/${lower(replace(var.pds_data_source_node_names[i], "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}/"),
+        false
+      )
     ])
     error_message = "Each pds_nucleus_harvest_replace_prefix_list entry must start with /mnt/data/<node>-<pds_nucleus_staging_bucket_name_postfix> for its data source's node (pds_data_source_node_names), the path where that node's staging bucket is mounted."
   }
