@@ -293,10 +293,9 @@ with TaskGroup(group_id="Harvest_Restart_On_Failure", dag=dag) as harvest_restar
         downstream task instead of a callback.
 
         dag_run.conf carries the restart counter forward across attempts.
-        batch_number stays the same (still the same logical batch), but
-        s3_config_dir/efs_config_dir get a restart-specific suffix -- reusing
-        them would race with this run's own ALL_DONE cleanup chain, which
-        deletes those same paths concurrently.
+        batch_number, s3_config_dir and efs_config_dir stay the same: the
+        batch's config files are never deleted, and nothing would recreate a
+        renamed copy for the restarted run.
         """
         dag_run = context["dag_run"]
         conf = dict(dag_run.conf or {})
@@ -311,11 +310,6 @@ with TaskGroup(group_id="Harvest_Restart_On_Failure", dag=dag) as harvest_restar
 
         conf["dag_restart_attempt"] = attempt + 1
         new_run_id = f"{dag_run.run_id}__restart{attempt + 1}"
-        restart_suffix = f"__restart{attempt + 1}"
-        if conf.get("s3_config_dir"):
-            conf["s3_config_dir"] = conf["s3_config_dir"] + restart_suffix
-        if conf.get("efs_config_dir"):
-            conf["efs_config_dir"] = conf["efs_config_dir"] + restart_suffix
         print(
             f"Harvest failed; restarting whole DAG as {new_run_id} "
             f"(attempt {attempt + 1} of {MAX_DAG_RESTARTS_ON_HARVEST_FAILURE})"
