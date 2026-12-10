@@ -23,7 +23,7 @@ pds_archive_bucket_names                         = ["pds-node1-archive-bucket", 
 pds_data_source_node_names                       = ["pds_node1", "pds_node1", "pds_node2", "pds_node2"]
 pds_data_source_names                            = ["backlog", "realtime", "backlog", "realtime"]
 pds_nucleus_harvest_replace_prefix_with_list     = ["https://example.pds.nasa.gov/data/store/node1", "https://example.pds.nasa.gov/data/store/node1", "https://example.pds.nasa.gov/data/store/node2", "https://example.pds.nasa.gov/data/store/node2"]
-pds_nucleus_harvest_replace_prefix_list          = ["/mnt/data/pds-node1-staging", "/mnt/data/pds-node1-staging", "/mnt/data/pds-node2-staging", "/mnt/data/pds-node2-staging"]
+pds_nucleus_harvest_replace_prefix_list          = ["/mnt/data/pds-node1-staging-dev", "/mnt/data/pds-node1-staging-dev", "/mnt/data/pds-node2-staging-dev", "/mnt/data/pds-node2-staging-dev"]
 
 pds_nucleus_opensearch_url                       = "https://example-opensearch-endpoint.us-west-2.aoss.amazonaws.com"
 pds_nucleus_opensearch_registry_names            = ["pds-node1-registry", "pds-node2-registry"]
