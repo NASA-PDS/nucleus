@@ -153,6 +153,11 @@ variable "pds_registry_loader_harvest_commit" {
   }
 }
 
+variable "staging_bucket_versioning" {
+  description = "S3 Versioning status (\"Enabled\", \"Suspended\" or \"None\") of each staging bucket, keyed by bucket name"
+  type        = map(string)
+}
+
 variable "ecr_image_status" {
   description = "Per ECR repository: \"present\" or \"missing\". A change rebuilds and pushes the images."
   type        = map(string)

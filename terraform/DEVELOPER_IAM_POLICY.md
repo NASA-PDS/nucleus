@@ -59,6 +59,12 @@ Attach the policy below to the AWS identity developers assume.
       "Effect": "Allow",
       "Action": "ecr:DescribeImages",
       "Resource": "arn:aws:ecr:*:*:repository/pds-*"
+    },
+    {
+      "Sid": "CheckStagingBucketVersioning",
+      "Effect": "Allow",
+      "Action": "s3:GetBucketVersioning",
+      "Resource": "arn:aws:s3:::*-staging*"
     }
   ]
 }
@@ -72,6 +78,7 @@ Attach the policy below to the AWS identity developers assume.
 | `ReadExternalPermissionBoundaryPolicy` | `data "aws_iam_policy" "mcp_operator_policy"` lookup in `ecs_ecr.tf:9` | `AccessDenied` on `iam:GetPolicy` — blocks all of `module.ecs_ecr` |
 | `PassOnlyThesePrebuiltRoles` | Attaching an existing role to a new/updated Lambda, ECS task def, S3 Files file system, or MWAA env (see table below) | `AccessDenied: ... iam:PassRole` — this is the one you'll hit most often |
 | `CheckNucleusEcrImages` | `data.external.ecr_image_check` in `main.tf`, which runs `check-ecr-images.sh` on every `plan` to find missing images (they trigger a rebuild) | `AccessDenied` from `check-ecr-images.sh` — the plan fails |
+| `CheckStagingBucketVersioning` | `data.external.staging_bucket_versioning` in `main.tf`, which runs `check-bucket-versioning.sh` on every `plan` to confirm each staging bucket has S3 Versioning enabled (S3 Files requires it) | `AccessDenied` from `check-bucket-versioning.sh` — the plan fails |
 
 Pushing images (`deploy-ecr-images.sh`) also needs the usual ECR push permissions (`ecr:GetAuthorizationToken`, `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`) on `repository/pds-*`. They aren't listed above because this policy covers only what the IAM split adds.
 

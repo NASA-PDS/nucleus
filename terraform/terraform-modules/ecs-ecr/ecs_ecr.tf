@@ -81,11 +81,11 @@ data "aws_iam_policy_document" "s3files_file_system_policy" {
         var.pds_nucleus_harvest_ecs_task_role_arns[count.index],
       ]
     }
-    actions = [
-      "s3files:ClientMount",
-      "s3files:ClientWrite",
-      "s3files:ClientRootAccess",
-    ]
+    # Read-only: the Lambda writes the batch config to the config bucket through
+    # S3, and validate and harvest only read it. Without ClientWrite, no task can
+    # change another batch's files; without ClientRootAccess, root reads as a
+    # regular user, which is enough for the default root:root 644 files.
+    actions   = ["s3files:ClientMount"]
     resources = [aws_s3files_file_system.pds_data[count.index].arn]
   }
 }
@@ -106,6 +106,15 @@ resource "aws_s3files_file_system" "pds_staging" {
   role_arn = var.pds_nucleus_s3files_staging_access_role_arns[count.index]
 
   tags = var.tags
+
+  lifecycle {
+    # S3 Files requires versioning on the bucket it mounts. The staging buckets
+    # aren't managed here, so check before creating or keeping the file system.
+    precondition {
+      condition     = lookup(var.staging_bucket_versioning, nonsensitive(local.pds_nucleus_staging_bucket_names[count.index]), "None") == "Enabled"
+      error_message = "Staging bucket ${nonsensitive(local.pds_nucleus_staging_bucket_names[count.index])} does not have S3 Versioning enabled. S3 Files requires it: enable versioning on the bucket and run plan again."
+    }
+  }
 }
 
 resource "aws_s3files_mount_target" "pds_staging_0" {
@@ -561,7 +570,15 @@ resource "null_resource" "deploy_ecr_images" {
     command = "./terraform-modules/ecs-ecr/docker/deploy-ecr-images.sh"
   }
 
-  depends_on = [local_file.deploy_ecr_images_script_file]
+  # The script pushes to these repositories, so they must exist first.
+  depends_on = [
+    local_file.deploy_ecr_images_script_file,
+    aws_ecr_repository.pds_nucleus_config_init,
+    aws_ecr_repository.pds_nucleus_s3_to_efs_copy,
+    aws_ecr_repository.pds_registry_loader_harvest,
+    aws_ecr_repository.pds_validate,
+    aws_ecr_repository.pds_nucleus_tools_java,
+  ]
 }
 
 output "pds_nucleus_ecs_cluster_name" {

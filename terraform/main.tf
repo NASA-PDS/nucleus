@@ -91,6 +91,7 @@ module "ecs_ecr" {
   pds_registry_loader_harvest_cloudwatch_logs_region = var.region
   pds_registry_loader_harvest_version                = var.pds_registry_loader_harvest_version
   pds_registry_loader_harvest_commit                 = data.external.registry_loader_commit.result.sha
+  staging_bucket_versioning                          = data.external.staging_bucket_versioning.result
   ecr_image_status                                   = { for repo, digest in data.external.ecr_image_check.result : repo => digest == "missing" ? "missing" : "present" }
 
   pds_validate_version = var.pds_validate_version
@@ -147,6 +148,17 @@ data "external" "registry_loader_commit" {
 # module.ecs_ecr's depends_on doesn't defer the read.
 data "external" "ecr_image_check" {
   program = ["bash", "${path.module}/terraform-modules/ecs-ecr/docker/check-ecr-images.sh", var.region]
+}
+
+# S3 Versioning status of each node's staging bucket. S3 Files requires
+# versioning, and Terraform doesn't manage the staging buckets, so
+# module.ecs_ecr fails the plan if one isn't "Enabled". Bucket names aren't
+# secret; nonsensitive() lets the error message name the bucket.
+data "external" "staging_bucket_versioning" {
+  program = concat(
+    ["bash", "${path.module}/terraform-modules/ecs-ecr/docker/check-bucket-versioning.sh", var.region],
+    nonsensitive([for node in var.pds_node_names : "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}"]),
+  )
 }
 
 # Warns on plan when images are missing; the same apply rebuilds them.

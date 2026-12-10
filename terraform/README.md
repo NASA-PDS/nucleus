@@ -27,7 +27,7 @@ referred as the "local machine" or "local environment".
    - AWS Security Groups
    - AWS S3 Bucket with relevant bucket policies
    - ECS Cluster and ECS Tasks
-   - EFS File System
+   - S3 Files file systems
    - ECR
 
 3. Ability to get AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN for the AWS account
@@ -40,16 +40,20 @@ referred as the "local machine" or "local environment".
 python3 --version
 ```
    
-6. A VPC and one or more subnets should be available on AWS (obtain the VPC ID and subnet IDs from AWS console or from the AWS
-system admin team of your AWS account)
+6. A VPC and exactly two private subnets in different Availability Zones should be available on AWS (obtain the VPC ID and subnet IDs
+from AWS console or from the AWS system admin team of your AWS account)
 
-7. Docker service is installed and running (Instructions to install Docker: [https://docs.docker.com/engine/install/](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-docker.html))
+7. Each node's existing S3 staging bucket (`<node>-<pds_nucleus_staging_bucket_name_postfix>`) must have S3 Versioning enabled and use
+SSE-S3 or SSE-KMS encryption. S3 Files requires both to mount the bucket; Terraform doesn't manage the staging buckets, so this is not
+set automatically. The config buckets are created with versioning by Terraform.
 
-8. PDS Registry (OpenSearch) is accessible from the AWS account which is used to deploy PDS Nucleus)
+8. Docker service is installed and running (Instructions to install Docker: [https://docs.docker.com/engine/install/](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-docker.html))
 
-9. A Cognito User Pool to manage Nucleus users
+9. PDS Registry (OpenSearch) is accessible from the AWS account which is used to deploy PDS Nucleus)
 
-10. A certificate to be used for the ALB Listener facing Airflow UI
+10. A Cognito User Pool to manage Nucleus users
+
+11. A certificate to be used for the ALB Listener facing Airflow UI
 
 
 ## Steps to Deploy the PDS Nucleus Baseline System

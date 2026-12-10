@@ -23,9 +23,17 @@ variable "vpc_cidr" {
 }
 
 variable "subnet_ids" {
-  description = "Subnet IDs"
+  description = "Exactly two private subnet IDs in different Availability Zones (MWAA requires two, and the S3 Files mount targets are created in these two)"
   type        = list(string)
   sensitive   = true
+
+  # ECS tasks run in any of these subnets, and S3 Files mount targets exist
+  # only in subnet_ids[0] and [1]. A third subnet would get tasks with no
+  # mount target.
+  validation {
+    condition     = length(var.subnet_ids) == 2
+    error_message = "subnet_ids must contain exactly two subnets (in different Availability Zones)."
+  }
 }
 
 variable "auth_alb_subnet_ids" {
