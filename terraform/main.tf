@@ -91,6 +91,7 @@ module "ecs_ecr" {
   pds_registry_loader_harvest_cloudwatch_logs_region = var.region
   pds_registry_loader_harvest_version                = var.pds_registry_loader_harvest_version
   pds_registry_loader_harvest_commit                 = data.external.registry_loader_commit.result.sha
+  ecr_image_status                                   = { for repo, digest in data.external.ecr_image_check.result : repo => digest == "missing" ? "missing" : "present" }
 
   pds_validate_version = var.pds_validate_version
 
@@ -138,20 +139,21 @@ data "external" "registry_loader_commit" {
   ]
 }
 
-# Warns, without changing the plan, when an image is missing from ECR (for
-# example, deleted by hand). Recover with:
-#   terraform apply -replace=module.ecs_ecr.null_resource.deploy_ecr_images
-# Lives in the root module: inside module.ecs_ecr it forms a dependency cycle
-# with modules that depend on module.ecs_ecr. A repository that doesn't exist
-# yet reports "missing" (warning only).
-check "ecr_images_present" {
-  data "external" "ecr_image_check" {
-    program = ["bash", "${path.module}/terraform-modules/ecs-ecr/docker/check-ecr-images.sh", var.region]
-  }
+# Reports which ECR images exist ("missing" or the image digest). A missing
+# image (pruned after a scan, or never pushed when deploying from another
+# host) triggers a rebuild in module.ecs_ecr. Only presence is used as the
+# trigger, not the digest: Terraform reads this before the build pushes new
+# images, so digests would change on every apply. Lives in the root module so
+# module.ecs_ecr's depends_on doesn't defer the read.
+data "external" "ecr_image_check" {
+  program = ["bash", "${path.module}/terraform-modules/ecs-ecr/docker/check-ecr-images.sh", var.region]
+}
 
+# Warns on plan when images are missing; the same apply rebuilds them.
+check "ecr_images_present" {
   assert {
     condition     = !contains(values(data.external.ecr_image_check.result), "missing")
-    error_message = "ECR images missing (${join(", ", [for repo, digest in data.external.ecr_image_check.result : repo if digest == "missing"])}). Run: terraform apply -replace=module.ecs_ecr.null_resource.deploy_ecr_images"
+    error_message = "ECR images missing (${join(", ", [for repo, digest in data.external.ecr_image_check.result : repo if digest == "missing"])}). This apply rebuilds and pushes them; the next apply rebuilds once more because the saved trigger was \"missing\"."
   }
 }
 

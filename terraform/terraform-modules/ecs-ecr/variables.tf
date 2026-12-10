@@ -153,6 +153,11 @@ variable "pds_registry_loader_harvest_commit" {
   }
 }
 
+variable "ecr_image_status" {
+  description = "Per ECR repository: \"present\" or \"missing\". A change rebuilds and pushes the images."
+  type        = map(string)
+}
+
 variable "pds_validate_version" {
   description = "Docker image version tag for nasapds/validate"
   type        = string

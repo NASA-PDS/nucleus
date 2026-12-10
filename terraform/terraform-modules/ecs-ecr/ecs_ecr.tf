@@ -543,13 +543,14 @@ resource "aws_ecs_task_definition" "pds-nucleus-s3-backlog-processor-task-defini
 
 
 
-# Deploy ECR images. Rebuilds only when a build input changes: the rendered
-# deploy script (registry, region, harvest and validate versions), or a
-# Dockerfile or entrypoint.
+# Deploy ECR images. Rebuilds when a build input changes (the rendered deploy
+# script, a Dockerfile or entrypoint, the harvest commit) or when an image is
+# missing from ECR (ecr_image_status, presence only).
 resource "null_resource" "deploy_ecr_images" {
   triggers = {
     deploy_script_hash             = sha256(data.template_file.deploy_ecr_images_script_template.rendered)
     registry_loader_commit         = var.pds_registry_loader_harvest_commit
+    ecr_image_status               = jsonencode(var.ecr_image_status)
     s3_to_efs_copy_hash            = filemd5("terraform-modules/ecs-ecr/docker/s3-to-efs-copy/entrypoint.sh")
     s3_to_efs_copy_dockerfile_hash = filemd5("terraform-modules/ecs-ecr/docker/s3-to-efs-copy/Dockerfile")
     config_init_hash               = filemd5("terraform-modules/ecs-ecr/docker/config-init/entrypoint.sh")
