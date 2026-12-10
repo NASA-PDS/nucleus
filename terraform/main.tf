@@ -90,6 +90,7 @@ module "ecs_ecr" {
   pds_registry_loader_harvest_cloudwatch_logs_group  = var.pds_registry_loader_harvest_cloudwatch_logs_group
   pds_registry_loader_harvest_cloudwatch_logs_region = var.region
   pds_registry_loader_harvest_version                = var.pds_registry_loader_harvest_version
+  pds_registry_loader_harvest_commit                 = data.external.registry_loader_commit.result.sha
 
   pds_validate_version = var.pds_validate_version
 
@@ -123,6 +124,18 @@ module "ecs_ecr" {
   depends_on = [module.common, module.iam, module.product-copy-completion-checker]
 
 
+}
+
+# Resolves pds_registry_loader_harvest_version (branch or tag) to a commit SHA
+# at plan time. The harvest image is built from that exact commit and rebuilt
+# when it changes, e.g. when the branch moves. Lives in the root module so the
+# read is not deferred by module.ecs_ecr's depends_on, which would make the SHA
+# unknown and force a rebuild on every plan with other pending changes.
+data "external" "registry_loader_commit" {
+  program = [
+    "bash", "${path.module}/terraform-modules/ecs-ecr/docker/resolve-git-ref.sh",
+    "https://github.com/NASA-PDS/registry-loader.git", var.pds_registry_loader_harvest_version,
+  ]
 }
 
 # Warns, without changing the plan, when an image is missing from ECR (for

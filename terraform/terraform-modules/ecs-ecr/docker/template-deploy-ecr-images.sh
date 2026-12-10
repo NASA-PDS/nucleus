@@ -37,9 +37,13 @@ docker push "${ecs_registry}/pds-nucleus-s3-to-efs-copy:latest"
 cd - > /dev/null
 
 # --- Deploy pds-registry-loader-harvest ECR image ---
-echo "Building pds-registry-loader-harvest from NASA-PDS/registry-loader@${registry_loader_version} and pushing to ECR..."
+echo "Building pds-registry-loader-harvest from NASA-PDS/registry-loader@${registry_loader_version} (commit ${registry_loader_commit}) and pushing to ECR..."
 rm -rf /tmp/registry-loader-build
-git clone --depth 1 --branch "${registry_loader_version}" https://github.com/NASA-PDS/registry-loader.git /tmp/registry-loader-build
+# Check out the exact commit Terraform resolved at plan time, so the build
+# matches the plan even if the branch moves in between.
+git init -q /tmp/registry-loader-build
+git -C /tmp/registry-loader-build fetch -q --depth 1 https://github.com/NASA-PDS/registry-loader.git "${registry_loader_commit}"
+git -C /tmp/registry-loader-build checkout -q FETCH_HEAD
 docker build --platform linux/amd64 -f /tmp/registry-loader-build/docker/Dockerfile --target full -t pds-registry-loader-harvest /tmp/registry-loader-build
 docker tag pds-registry-loader-harvest:latest "${ecs_registry}/pds-registry-loader-harvest:latest"
 docker push "${ecs_registry}/pds-registry-loader-harvest:latest"

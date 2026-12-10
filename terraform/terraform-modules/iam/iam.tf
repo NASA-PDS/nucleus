@@ -357,6 +357,25 @@ data "aws_iam_policy_document" "ecs_task_role_inline_policy" {
       "arn:aws:sqs:${var.region}:${data.aws_caller_identity.current.account_id}:pds-nucleus-*-${var.pds_node_names[count.index]}"
     ]
   }
+
+  source_policy_documents = [data.aws_iam_policy_document.s3files_task_client.json]
+}
+
+# S3 Files client access for ECS task roles. Mount/read only: write and root
+# access to the pds-data file system come from its file system policy
+# (ecs_ecr.tf), so the staging file system stays read-only. Scoped by account
+# and region, not file system ARN: the file systems are created after this
+# module, in module.ecs_ecr.
+data "aws_iam_policy_document" "s3files_task_client" {
+  statement {
+    sid    = "S3FilesClientMount"
+    effect = "Allow"
+    actions = [
+      "s3files:ClientMount",
+      "s3files:GetFileSystem",
+    ]
+    resources = ["arn:aws:s3files:${var.region}:${data.aws_caller_identity.current.account_id}:file-system/*"]
+  }
 }
 
 # IAM Policy Document for Assume Role
@@ -451,6 +470,8 @@ data "aws_iam_policy_document" "harvest_ecs_task_role_inline_policy" {
       "arn:aws:aoss:${var.region}:${data.aws_caller_identity.current.account_id}:dashboards/default"
     ]
   }
+
+  source_policy_documents = [data.aws_iam_policy_document.s3files_task_client.json]
 }
 
 # IAM Policy Document for Assume Role
@@ -939,14 +960,29 @@ locals {
   ]
 }
 
+# elasticfilesystem.amazonaws.com is the documented S3 Files service principal:
+# https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-prereq-policies.html
+# The conditions limit it to S3 Files file systems in this account.
 data "aws_iam_policy_document" "s3files_access_role_assume_role" {
   statement {
+    sid    = "AllowS3FilesAssumeRole"
     effect = "Allow"
     principals {
       type        = "Service"
       identifiers = ["elasticfilesystem.amazonaws.com"]
     }
     actions = ["sts:AssumeRole"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:s3files:${var.region}:${data.aws_caller_identity.current.account_id}:file-system/*"]
+    }
   }
 }
 
@@ -994,9 +1030,14 @@ data "aws_iam_policy_document" "s3files_access_role_policy" {
   source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge.json]
 
   statement {
-    sid       = "S3BucketPermissions"
-    effect    = "Allow"
-    actions   = ["s3:ListBucket", "s3:ListBucketVersions"]
+    sid    = "S3BucketPermissions"
+    effect = "Allow"
+    actions = [
+      "s3:GetBucketLocation",
+      "s3:ListBucket",
+      "s3:ListBucketMultipartUploads",
+      "s3:ListBucketVersions",
+    ]
     resources = ["arn:aws:s3:::${local.pds_nucleus_config_bucket_names[count.index]}"]
   }
 
@@ -1014,6 +1055,9 @@ data "aws_iam_policy_document" "s3files_access_role_policy" {
   }
 }
 
+# Named pds-nucleus-s3files-* (not pds_nucleus_*). DEVELOPER_IAM_POLICY.md grants
+# iam:GetRole/iam:PassRole on this prefix. Renaming would replace the role and the
+# S3 Files file systems that reference it.
 resource "aws_iam_role" "s3files_access_role" {
   count = length(var.pds_node_names)
 
@@ -1038,9 +1082,14 @@ data "aws_iam_policy_document" "s3files_staging_access_role_policy" {
   source_policy_documents = [data.aws_iam_policy_document.s3files_eventbridge.json]
 
   statement {
-    sid       = "S3BucketReadPermissions"
-    effect    = "Allow"
-    actions   = ["s3:ListBucket", "s3:ListBucketVersions"]
+    sid    = "S3BucketReadPermissions"
+    effect = "Allow"
+    actions = [
+      "s3:GetBucketLocation",
+      "s3:ListBucket",
+      "s3:ListBucketMultipartUploads",
+      "s3:ListBucketVersions",
+    ]
     resources = ["arn:aws:s3:::${local.pds_nucleus_staging_bucket_names[count.index]}"]
   }
 

@@ -53,6 +53,12 @@ Attach the policy below to the AWS identity developers assume.
         "arn:aws:iam::*:role/pds_nucleus_*",
         "arn:aws:iam::*:role/pds-nucleus-s3files-*"
       ]
+    },
+    {
+      "Sid": "CheckNucleusEcrImages",
+      "Effect": "Allow",
+      "Action": "ecr:DescribeImages",
+      "Resource": "arn:aws:ecr:*:*:repository/pds-*"
     }
   ]
 }
@@ -64,7 +70,10 @@ Attach the policy below to the AWS identity developers assume.
 |---|---|---|
 | `ReadOwnIamRolesAndPolicy` | Terraform refreshes the 10 IAM roles already in state on every `plan`/`apply`, even though dev didn't create them | `AccessDenied` on `iam:GetRole` — blocks every apply, before dev's own resources are even planned |
 | `ReadExternalPermissionBoundaryPolicy` | `data "aws_iam_policy" "mcp_operator_policy"` lookup in `ecs_ecr.tf:9` | `AccessDenied` on `iam:GetPolicy` — blocks all of `module.ecs_ecr` |
-| `PassOnlyThesePrebuiltRoles` | Attaching an existing role to a new/updated Lambda, ECS task def, or MWAA env (see table below) | `AccessDenied: ... iam:PassRole` — this is the one you'll hit most often |
+| `PassOnlyThesePrebuiltRoles` | Attaching an existing role to a new/updated Lambda, ECS task def, S3 Files file system, or MWAA env (see table below) | `AccessDenied: ... iam:PassRole` — this is the one you'll hit most often |
+| `CheckNucleusEcrImages` | The `ecr_images_present` check in `main.tf`, which runs `check-ecr-images.sh` on every `plan` | The check reports an error and warns that images are missing. The plan still succeeds. |
+
+Pushing images (`deploy-ecr-images.sh`) also needs the usual ECR push permissions (`ecr:GetAuthorizationToken`, `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`) on `repository/pds-*`. They aren't listed above because this policy covers only what the IAM split adds.
 
 `sts:GetCallerIdentity` (used by `data "aws_caller_identity" "current"` across most modules) is not included above — AWS allows this action for any authenticated principal regardless of attached policy, so no explicit grant is needed.
 

@@ -39,7 +39,9 @@ RUN yum -y update \
 
 FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
-RUN apt-get update && apt-get -y upgrade && apt-get clean && rm -rf /var/lib/apt/lists/*
+# bash is already in Debian images (essential package); installed explicitly
+# because the entrypoint needs it.
+RUN apt-get update && apt-get -y upgrade && apt-get -y install --no-install-recommends bash && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /usr/local/aws-cli /usr/local/aws-cli
 RUN ln -s /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws

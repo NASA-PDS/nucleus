@@ -166,12 +166,25 @@ variable "pds_nucleus_harvest_replace_prefix_with_list" {
 }
 
 variable "pds_nucleus_harvest_replace_prefix_list" {
-  description = "List of EFS path prefixes to replace in harvest config, one per data source (e.g. /mnt/data/pds-img-staging-dev/lroc). Required: must have one entry per pds_data_source_names entry, or the product-copy-completion-checker Lambda will fail with an index-out-of-range error at apply/runtime."
+  description = "List of mount path prefixes to replace in harvest config, one per data source: /mnt/data/<staging bucket name>[/<subpath>], where the node's staging bucket is mounted (e.g. /mnt/data/pds-img-staging-dev/lroc). Required: must have one entry per pds_data_source_names entry, or the product-copy-completion-checker Lambda will fail with an index-out-of-range error at apply/runtime."
   type        = list(string)
 
   validation {
     condition     = length(var.pds_nucleus_harvest_replace_prefix_list) == length(var.pds_data_source_names)
     error_message = "pds_nucleus_harvest_replace_prefix_list must have exactly one entry per pds_data_source_names entry."
+  }
+
+  # Each prefix must sit under its node's staging mount, /mnt/data/<node>-<staging postfix>,
+  # or harvest won't rewrite the file paths and publishes wrong URLs.
+  validation {
+    condition = alltrue([
+      for i, prefix in var.pds_nucleus_harvest_replace_prefix_list :
+      can(regex(
+        "^/mnt/data/${lower(replace(var.pds_data_source_node_names[i], "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}(/|$)",
+        prefix
+      ))
+    ])
+    error_message = "Each pds_nucleus_harvest_replace_prefix_list entry must start with /mnt/data/<node>-<pds_nucleus_staging_bucket_name_postfix> for its data source's node (pds_data_source_node_names), the path where that node's staging bucket is mounted."
   }
 }
 

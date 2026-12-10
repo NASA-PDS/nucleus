@@ -144,9 +144,9 @@ Note: A sample `terraform.tfvars` file with placeholder values is available at [
       - pds_nucleus_opensearch_collection_arns : List of Node specific OpenSearch Collection ARNs (E.g.: ["arn:aws:aoss:us-west-2:12345678:collection/abcdefgh", "arn:aws:aoss:us-west-2:12345678:collection/abcdefgh"])
       - pds_nucleus_opensearch_cognito_identity_pool_ids : List of Node specific OpenSearch Cognito Identity Pool IDs (E.g.: ["us-west-2:12345-abcd-abcd-abcd-1234abcdef", "us-west-2:12345-abcd-abcd-abcd-1234abcdef"])
       - pds_nucleus_harvest_replace_prefix_with_list : List of harvest replace-with strings, one per data source (E.g.: ["https://example.pds.nasa.gov/data/store/node1", "https://example.pds.nasa.gov/data/store/node1", "https://example.pds.nasa.gov/data/store/node2", "https://example.pds.nasa.gov/data/store/node2"])
-      - pds_nucleus_harvest_replace_prefix_list : List of EFS path prefixes to replace in harvest config, one per data source (E.g.: ["/mnt/data/pds-node1-staging", "/mnt/data/pds-node1-staging", "/mnt/data/pds-node2-staging", "/mnt/data/pds-node2-staging"])
+      - pds_nucleus_harvest_replace_prefix_list : List of mount path prefixes to replace in harvest config, one per data source. Each is /mnt/data/<staging bucket name>, where the staging bucket is mounted (E.g.: ["/mnt/data/pds-node1-staging", "/mnt/data/pds-node1-staging", "/mnt/data/pds-node2-staging", "/mnt/data/pds-node2-staging"])
 
-    - pds_registry_loader_harvest_version : Git ref (branch or tag) of NASA-PDS/registry-loader to build the ECR image from (E.g.: "main", "ecr-improvements")
+    - pds_registry_loader_harvest_version : Git ref (branch, tag or commit SHA) of NASA-PDS/registry-loader to build the ECR image from (E.g.: "main", "v1.2.0"). Terraform resolves it to a commit SHA at plan time and rebuilds the image when that commit changes, so a branch is followed automatically; use a tag or SHA for a fixed build.
     - pds_validate_version : Docker image version tag for nasapds/validate (E.g.: "latest")
     - airflow_env_name: Name of the Nucleus Airflow environment (E.g.: "pds-nucleus-airflow-env")
     - mwaa_dag_s3_bucket_name : S3 Bucket name to keep Airflow DAG files (E.g.: pds-nucleus-airflow-dags-bucket-mcp-test)

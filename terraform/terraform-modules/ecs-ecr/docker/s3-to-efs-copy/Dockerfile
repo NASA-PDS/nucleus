@@ -37,7 +37,9 @@ RUN yum -y update \
 
 ENV CFITSIO_IMAGE_PATH https://heasarc.gsfc.nasa.gov/FTP/software/fitsio/c/cfitsio-4.4.0.tar.gz
 ADD $CFITSIO_IMAGE_PATH cfitsio-4.4.0.tar.gz
-RUN tar xvf cfitsio-4.4.0.tar.gz && cd /cfitsio-4.4.0 && ./configure && make && make install && make funpack
+# Explicit --prefix: CFITSIO's configure otherwise installs into its own source
+# directory (/cfitsio-4.4.0/lib), not /usr/local.
+RUN tar xvf cfitsio-4.4.0.tar.gz && cd /cfitsio-4.4.0 && ./configure --prefix=/usr/local && make && make install && make funpack
 
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261204.0 AS aws-builder
 
@@ -52,18 +54,17 @@ FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e7436
 
 RUN apt-get update \
     && apt-get -y upgrade \
-    && apt-get -y install --no-install-recommends libbrotli1 zlib1g \
+    && apt-get -y install --no-install-recommends bash libbrotli1 zlib1g \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=aws-builder /usr/local/aws-cli /usr/local/aws-cli
 RUN ln -s /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws
 
-COPY --from=builder /cfitsio-4.4.0/funpack /cfitsio-4.4.0/funpack
-COPY --from=builder /cfitsio-4.4.0/lib /cfitsio-4.4.0/lib
-
-ENV PATH="$PATH:/cfitsio-4.4.0"
-ENV LD_LIBRARY_PATH="/cfitsio-4.4.0/lib"
+COPY --from=builder /cfitsio-4.4.0/funpack /usr/local/bin/funpack
+COPY --from=builder /usr/local/lib/libcfitsio.so* /usr/local/lib/
+# Fail the build if funpack can't find its shared libraries.
+RUN ldconfig && ! ldd /usr/local/bin/funpack | grep -q "not found"
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["bash", "/usr/local/bin/entrypoint.sh"]

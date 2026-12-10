@@ -137,6 +137,16 @@ variable "pds_registry_loader_harvest_version" {
   default     = "main"
 }
 
+variable "pds_registry_loader_harvest_commit" {
+  description = "Commit SHA that pds_registry_loader_harvest_version resolves to; the harvest image is built from it and rebuilt when it changes"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.pds_registry_loader_harvest_commit))
+    error_message = "pds_registry_loader_harvest_commit must be a 40-character commit SHA."
+  }
+}
+
 variable "pds_validate_version" {
   description = "Docker image version tag for nasapds/validate"
   type        = string

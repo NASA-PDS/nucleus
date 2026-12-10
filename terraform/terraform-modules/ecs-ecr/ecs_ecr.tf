@@ -20,6 +20,7 @@ data "template_file" "deploy_ecr_images_script_template" {
     aws_region              = var.region
     ecs_registry            = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.region}.amazonaws.com"
     registry_loader_version = var.pds_registry_loader_harvest_version
+    registry_loader_commit  = var.pds_registry_loader_harvest_commit
     validate_version        = var.pds_validate_version
   }
   depends_on = [data.aws_caller_identity.current]
@@ -442,6 +443,9 @@ resource "aws_ecs_task_definition" "pds-nucleus-config-init-task-definition" {
 #---------------------------------------------
 # PDS Nucleus S3 to EFS Copy ECS Task Definition
 #---------------------------------------------
+# Used only by the basic-registry-load DAG's Data_Archive task (ARCHIVE:
+# S3-to-S3 copy into the hot archive bucket). It never writes under /mnt/data;
+# the pds-data mount is only for reading the batch's data_file_list.txt.
 
 # Replace PDS Nucleus S3 to EFS Copy ECR Image Path in pds-nucleus-s3-to-efs-copy-containers.json
 data "template_file" "pds-nucleus-s3-to-efs-copy-containers-json-template" {
@@ -545,6 +549,7 @@ resource "aws_ecs_task_definition" "pds-nucleus-s3-backlog-processor-task-defini
 resource "null_resource" "deploy_ecr_images" {
   triggers = {
     deploy_script_hash             = sha256(data.template_file.deploy_ecr_images_script_template.rendered)
+    registry_loader_commit         = var.pds_registry_loader_harvest_commit
     s3_to_efs_copy_hash            = filemd5("terraform-modules/ecs-ecr/docker/s3-to-efs-copy/entrypoint.sh")
     s3_to_efs_copy_dockerfile_hash = filemd5("terraform-modules/ecs-ecr/docker/s3-to-efs-copy/Dockerfile")
     config_init_hash               = filemd5("terraform-modules/ecs-ecr/docker/config-init/entrypoint.sh")
