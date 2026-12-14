@@ -57,6 +57,18 @@ variable "pds_nucleus_opensearch_cognito_identity_pool_ids" {
   sensitive   = true
 }
 
+variable "pds_nucleus_config_bucket_name_postfix" {
+  type        = string
+  description = "Postfix of each node's S3 config bucket name"
+  sensitive   = true
+}
+
+variable "pds_nucleus_staging_bucket_name_postfix" {
+  type        = string
+  description = "Postfix of each node's S3 staging bucket name"
+  sensitive   = true
+}
+
 variable "tags" {
   description = "Resource tags"
   type        = map(string)

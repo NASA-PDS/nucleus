@@ -5,7 +5,7 @@ import boto3
 import json
 from airflow import DAG
 from airflow.decorators import task
-from airflow.exceptions import AirflowFailException, AirflowSkipException
+from airflow.exceptions import AirflowException, AirflowFailException, AirflowSkipException
 from airflow.operators.bash import BashOperator
 from airflow.providers.amazon.aws.operators.ecs import EcsRunTaskOperator
 from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
@@ -169,83 +169,8 @@ def list_products_in_batch(**context):
 
 list_products = list_products_in_batch()
 
-# -------------------------------------------------------------------
-# CONFIG INIT
-# -------------------------------------------------------------------
-config_init = EcsRunTaskOperator(
-    task_id="Config_Init",
-    cluster=ECS_CLUSTER_NAME,
-    task_definition="pds-nucleus-config-init-task-definition-${pds_node_name}",
-    launch_type=ECS_LAUNCH_TYPE,
-    network_configuration={
-        "awsvpcConfiguration": {
-            "securityGroups": ECS_SECURITY_GROUPS,
-            "subnets": ECS_SUBNETS,
-        }
-    },
-    overrides={
-        "containerOverrides": [
-            {
-                "name": "pds-nucleus-config-init",
-                "command": [
-                    "{{ dag_run.conf['s3_config_dir'] }}",
-                    "{{ dag_run.conf['efs_config_dir'] }}",
-                    "COPY",
-                ],
-            }
-        ]
-    },
-    awslogs_group="/pds/ecs/pds-nucleus-config-init-${pds_node_name}",
-    awslogs_stream_prefix="ecs/pds-nucleus-config-init",
-    awslogs_region=AWS_REGION,
-    awslogs_fetch_interval=timedelta(seconds=1),
-    number_logs_exception=500,
-    # No custom log parsing depends on this one running synchronously
-    # (unlike Validate_Products/Harvest_Data), so it's safe to free the
-    # MWAA worker slot while ECS runs this.
-    deferrable=True,
-    # 6s, not 1s: every EcsRunTaskOperator in this DAG polls ECS
-    # DescribeTasks at this interval while waiting. At 1s, ~20 concurrent
-    # DAG runs (each with one such operator active, since max_active_tasks
-    # tracks max_active_runs) pushed the combined poll rate past ECS's
-    # account-level DescribeTasks throttle limit, failing tasks with
-    # ThrottlingException. 6s matches boto3's own built-in ECS waiter
-    # default, which exists for the same reason.
-    waiter_delay=6,
-    dag=dag,
-)
-
-config_s3_to_efs_copy = EcsRunTaskOperator(
-    task_id="Config_S3_to_EFS_Copy",
-    cluster=ECS_CLUSTER_NAME,
-    task_definition="pds-nucleus-s3-to-efs-copy-task-definition-${pds_node_name}",
-    launch_type=ECS_LAUNCH_TYPE,
-    network_configuration={
-        "awsvpcConfiguration": {
-            "securityGroups": ECS_SECURITY_GROUPS,
-            "subnets": ECS_SUBNETS,
-        }
-    },
-    overrides={
-        "containerOverrides": [
-            {
-                "name": "pds-nucleus-s3-to-efs-copy",
-                "command": [
-                    "{{ dag_run.conf['efs_config_dir'] }}",
-                    "COPY",
-                ],
-            }
-        ]
-    },
-    awslogs_group="/pds/ecs/pds-nucleus-s3-to-efs-copy-${pds_node_name}",
-    awslogs_stream_prefix="ecs/pds-nucleus-s3-to-efs-copy",
-    awslogs_region=AWS_REGION,
-    awslogs_fetch_interval=timedelta(seconds=1),
-    number_logs_exception=500,
-    deferrable=True,
-    waiter_delay=6,
-    dag=dag,
-)
+# KNOWN GAP: .fz files are not decompressed, so Validate/Harvest only find the
+# compressed file. Tracked in NASA-PDS/nucleus#245.
 
 # -------------------------------------------------------------------
 # VALIDATE
@@ -368,10 +293,9 @@ with TaskGroup(group_id="Harvest_Restart_On_Failure", dag=dag) as harvest_restar
         downstream task instead of a callback.
 
         dag_run.conf carries the restart counter forward across attempts.
-        batch_number stays the same (still the same logical batch), but
-        s3_config_dir/efs_config_dir get a restart-specific suffix -- reusing
-        them would race with this run's own ALL_DONE cleanup chain, which
-        deletes those same paths concurrently.
+        batch_number, s3_config_dir and efs_config_dir stay the same: the
+        batch's config files are never deleted, and nothing would recreate a
+        renamed copy for the restarted run.
         """
         dag_run = context["dag_run"]
         conf = dict(dag_run.conf or {})
@@ -386,11 +310,6 @@ with TaskGroup(group_id="Harvest_Restart_On_Failure", dag=dag) as harvest_restar
 
         conf["dag_restart_attempt"] = attempt + 1
         new_run_id = f"{dag_run.run_id}__restart{attempt + 1}"
-        restart_suffix = f"__restart{attempt + 1}"
-        if conf.get("s3_config_dir"):
-            conf["s3_config_dir"] = conf["s3_config_dir"] + restart_suffix
-        if conf.get("efs_config_dir"):
-            conf["efs_config_dir"] = conf["efs_config_dir"] + restart_suffix
         print(
             f"Harvest failed; restarting whole DAG as {new_run_id} "
             f"(attempt {attempt + 1} of {MAX_DAG_RESTARTS_ON_HARVEST_FAILURE})"
@@ -408,76 +327,6 @@ with TaskGroup(group_id="Harvest_Restart_On_Failure", dag=dag) as harvest_restar
         wait_for_completion=False,
         dag=dag,
     )
-
-# -------------------------------------------------------------------
-# CLEANUP
-# -------------------------------------------------------------------
-config_s3_to_efs_copy_cleanup = EcsRunTaskOperator(
-    task_id="Config_S3_to_EFS_Copy_Cleanup",
-    cluster=ECS_CLUSTER_NAME,
-    task_definition="pds-nucleus-s3-to-efs-copy-task-definition-${pds_node_name}",
-    launch_type=ECS_LAUNCH_TYPE,
-    network_configuration={
-        "awsvpcConfiguration": {
-            "securityGroups": ECS_SECURITY_GROUPS,
-            "subnets": ECS_SUBNETS,
-        }
-    },
-    overrides={
-        "containerOverrides": [
-            {
-                "name": "pds-nucleus-s3-to-efs-copy",
-                "command": [
-                    "{{ dag_run.conf['efs_config_dir'] }}",
-                    "DELETE",
-                ],
-            }
-        ]
-    },
-    awslogs_group="/pds/ecs/pds-nucleus-s3-to-efs-copy-${pds_node_name}",
-    awslogs_stream_prefix="ecs/pds-nucleus-s3-to-efs-copy",
-    awslogs_region=AWS_REGION,
-    awslogs_fetch_interval=timedelta(seconds=1),
-    number_logs_exception=500,
-    trigger_rule=TriggerRule.ALL_DONE,
-    deferrable=True,
-    waiter_delay=6,
-    dag=dag,
-)
-
-config_init_cleanup = EcsRunTaskOperator(
-    task_id="Config_Init_Cleanup",
-    cluster=ECS_CLUSTER_NAME,
-    task_definition="pds-nucleus-config-init-task-definition-${pds_node_name}",
-    launch_type=ECS_LAUNCH_TYPE,
-    network_configuration={
-        "awsvpcConfiguration": {
-            "securityGroups": ECS_SECURITY_GROUPS,
-            "subnets": ECS_SUBNETS,
-        }
-    },
-    overrides={
-        "containerOverrides": [
-            {
-                "name": "pds-nucleus-config-init",
-                "command": [
-                    "{{ dag_run.conf['s3_config_dir'] }}",
-                    "{{ dag_run.conf['efs_config_dir'] }}",
-                    "DELETE",
-                ],
-            }
-        ]
-    },
-    awslogs_group="/pds/ecs/pds-nucleus-config-init-${pds_node_name}",
-    awslogs_stream_prefix="ecs/pds-nucleus-config-init",
-    awslogs_region=AWS_REGION,
-    awslogs_fetch_interval=timedelta(seconds=1),
-    number_logs_exception=500,
-    trigger_rule=TriggerRule.ALL_DONE,
-    deferrable=True,
-    waiter_delay=6,
-    dag=dag,
-)
 
 def _upsert_product_tracking(products):
     """Write the batch-completion facts (lidvid, statuses, registry URL) into
@@ -792,11 +641,8 @@ def generate_summary_report(**context):
     registry_confirmed = sum(1 for s in registry_status_by_name.values() if s == "confirmed")
     registry_not_found = sum(1 for s in registry_status_by_name.values() if s == "not_found")
     registry_unknown = sum(1 for s in registry_status_by_name.values() if s == "unknown")
-    # The actionable signal: harvest says this product is loaded/registered,
-    # but the live registry doesn't confirm it. Always a hard failure, not a
-    # warning -- by the time this task runs, Config_S3_To_Efs_Copy_Cleanup
-    # and Config_Init_Cleanup have already run after Harvest, so there is
-    # already a real gap since harvest finished, not an immediate check.
+    permanent_failures = list(failures)
+
     registry_harvest_mismatch = sum(
         1
         for p in products
@@ -944,15 +790,14 @@ def generate_summary_report(**context):
     ti.xcom_push(key="report", value=format_human_report(summary, products))
     ti.xcom_push(key="products", value=products)
 
-    # Fail the run on a bad batch, now that everything above has been
-    # reported. AirflowFailException rather than a plain raise: this verdict
-    # is computed from XComs that will not change, so the DAG-level retries
-    # would replay the same failure five times to no purpose.
     if failures and context["params"]["fail_on_data_integrity_error"]:
-        raise AirflowFailException(
+        message = (
             f"Batch {batch_number or dag_run_id} failed data integrity: "
             + "; ".join(failures)
         )
+        if permanent_failures:
+            raise AirflowFailException(message)
+        raise AirflowException(message)
 
     # Return only the counts. Airflow echoes the returned value into the
     # task log, so returning the full report would put it in CloudWatch too.
@@ -987,12 +832,8 @@ summary_report = generate_summary_report()
 (
     print_start_time
     >> list_products
-    >> config_init
-    >> config_s3_to_efs_copy
     >> validate
     >> harvest
-    >> config_s3_to_efs_copy_cleanup
-    >> config_init_cleanup
     >> summary_report
     >> print_end_time
 )

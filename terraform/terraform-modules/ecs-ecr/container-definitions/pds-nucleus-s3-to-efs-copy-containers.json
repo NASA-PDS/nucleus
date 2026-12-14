@@ -19,7 +19,7 @@
       {
         "sourceVolume": "pds-data",
         "containerPath": "/mnt/data/",
-        "readOnly": false
+        "readOnly": true
       }
     ],
     "volumesFrom": [],

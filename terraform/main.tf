@@ -44,7 +44,20 @@ module "iam" {
   pds_node_names                                   = var.pds_node_names
   pds_nucleus_opensearch_collection_arns           = var.pds_nucleus_opensearch_collection_arns
   pds_nucleus_opensearch_cognito_identity_pool_ids = var.pds_nucleus_opensearch_cognito_identity_pool_ids
+  pds_nucleus_config_bucket_name_postfix           = var.pds_nucleus_config_bucket_name_postfix
+  pds_nucleus_staging_bucket_name_postfix          = var.pds_nucleus_staging_bucket_name_postfix
   tags                                             = local.default_tags
+}
+
+# S3 Files roles moved from the ecs_ecr module to the iam module.
+moved {
+  from = module.ecs_ecr.aws_iam_role.s3files_access_role
+  to   = module.iam.aws_iam_role.s3files_access_role
+}
+
+moved {
+  from = module.ecs_ecr.aws_iam_role.s3files_staging_access_role
+  to   = module.iam.aws_iam_role.s3files_staging_access_role
 }
 
 # The Terraform module to create the PDS Nucleus Baseline System (without any project specific components)
@@ -77,6 +90,9 @@ module "ecs_ecr" {
   pds_registry_loader_harvest_cloudwatch_logs_group  = var.pds_registry_loader_harvest_cloudwatch_logs_group
   pds_registry_loader_harvest_cloudwatch_logs_region = var.region
   pds_registry_loader_harvest_version                = var.pds_registry_loader_harvest_version
+  pds_registry_loader_harvest_commit                 = data.external.registry_loader_commit.result.sha
+  staging_bucket_versioning                          = data.external.staging_bucket_versioning.result
+  ecr_image_status                                   = { for repo, digest in data.external.ecr_image_check.result : repo => digest == "missing" ? "missing" : "present" }
 
   pds_validate_version = var.pds_validate_version
 
@@ -89,24 +105,68 @@ module "ecs_ecr" {
   pds_nucleus_config_init_cloudwatch_logs_region   = var.region
   pds_nucleus_s3_to_efs_copy_cloudwatch_logs_group = var.pds_nucleus_s3_to_efs_copy_cloudwatch_logs_group
 
-  permission_boundary_for_iam_roles = var.permission_boundary_for_iam_roles
+  pds_nucleus_config_bucket_name_postfix  = var.pds_nucleus_config_bucket_name_postfix
+  pds_nucleus_staging_bucket_name_postfix = var.pds_nucleus_staging_bucket_name_postfix
 
   pds_node_names = var.pds_node_names
 
   aws_secretmanager_key_arn = var.aws_secretmanager_key_arn
 
-  pds_nucleus_ecs_task_execution_role_arn = module.iam.pds_nucleus_ecs_task_execution_role_arn
-  pds_nucleus_ecs_task_role_arns          = module.iam.pds_nucleus_ecs_task_role_arns
-  pds_nucleus_harvest_ecs_task_role_arns  = module.iam.pds_nucleus_harvest_ecs_task_role_arns
+  pds_nucleus_ecs_task_execution_role_arn      = module.iam.pds_nucleus_ecs_task_execution_role_arn
+  pds_nucleus_ecs_task_role_arns               = module.iam.pds_nucleus_ecs_task_role_arns
+  pds_nucleus_harvest_ecs_task_role_arns       = module.iam.pds_nucleus_harvest_ecs_task_role_arns
+  pds_nucleus_s3files_access_role_arns         = module.iam.pds_nucleus_s3files_access_role_arns
+  pds_nucleus_s3files_staging_access_role_arns = module.iam.pds_nucleus_s3files_staging_access_role_arns
 
   subnet_ids = var.subnet_ids
 
   nucleus_security_group_id = module.security-groups.nucleus_security_group_id
   tags                      = local.default_tags
 
-  depends_on = [module.common, module.iam]
+  depends_on = [module.common, module.iam, module.product-copy-completion-checker]
 
 
+}
+
+# Resolves pds_registry_loader_harvest_version (branch or tag) to a commit SHA
+# at plan time. The harvest image is built from that exact commit and rebuilt
+# when it changes, e.g. when the branch moves. Lives in the root module so the
+# read is not deferred by module.ecs_ecr's depends_on, which would make the SHA
+# unknown and force a rebuild on every plan with other pending changes.
+data "external" "registry_loader_commit" {
+  program = [
+    "bash", "${path.module}/terraform-modules/ecs-ecr/docker/resolve-git-ref.sh",
+    "https://github.com/NASA-PDS/registry-loader.git", var.pds_registry_loader_harvest_version,
+  ]
+}
+
+# Reports which ECR images exist ("missing" or the image digest). A missing
+# image (pruned after a scan, or never pushed when deploying from another
+# host) triggers a rebuild in module.ecs_ecr. Only presence is used as the
+# trigger, not the digest: Terraform reads this before the build pushes new
+# images, so digests would change on every apply. Lives in the root module so
+# module.ecs_ecr's depends_on doesn't defer the read.
+data "external" "ecr_image_check" {
+  program = ["bash", "${path.module}/terraform-modules/ecs-ecr/docker/check-ecr-images.sh", var.region]
+}
+
+# S3 Versioning status of each node's staging bucket. S3 Files requires
+# versioning, and Terraform doesn't manage the staging buckets, so
+# module.ecs_ecr fails the plan if one isn't "Enabled". Bucket names aren't
+# secret; nonsensitive() lets the error message name the bucket.
+data "external" "staging_bucket_versioning" {
+  program = concat(
+    ["bash", "${path.module}/terraform-modules/ecs-ecr/docker/check-bucket-versioning.sh", var.region],
+    nonsensitive([for node in var.pds_node_names : "${lower(replace(node, "_", "-"))}-${var.pds_nucleus_staging_bucket_name_postfix}"]),
+  )
+}
+
+# Warns on plan when images are missing; the same apply rebuilds them.
+check "ecr_images_present" {
+  assert {
+    condition     = !contains(values(data.external.ecr_image_check.result), "missing")
+    error_message = "ECR images missing (${join(", ", [for repo, digest in data.external.ecr_image_check.result : repo if digest == "missing"])}). This apply rebuilds and pushes them; the next apply rebuilds once more because the saved trigger was \"missing\"."
+  }
 }
 
 module "product-copy-completion-checker" {

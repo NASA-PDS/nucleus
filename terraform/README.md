@@ -27,7 +27,7 @@ referred as the "local machine" or "local environment".
    - AWS Security Groups
    - AWS S3 Bucket with relevant bucket policies
    - ECS Cluster and ECS Tasks
-   - EFS File System
+   - S3 Files file systems
    - ECR
 
 3. Ability to get AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN for the AWS account
@@ -40,16 +40,22 @@ referred as the "local machine" or "local environment".
 python3 --version
 ```
    
-6. A VPC and one or more subnets should be available on AWS (obtain the VPC ID and subnet IDs from AWS console or from the AWS
-system admin team of your AWS account)
+6. A VPC and exactly two private subnets in different Availability Zones should be available on AWS (obtain the VPC ID and subnet IDs
+from AWS console or from the AWS system admin team of your AWS account)
 
-7. Docker service is installed and running (Instructions to install Docker: [https://docs.docker.com/engine/install/](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-docker.html))
+7. Each node's existing S3 staging bucket (`<node>-<pds_nucleus_staging_bucket_name_postfix>`) must have S3 Versioning enabled (S3 Files
+requires it; `terraform plan` fails if it isn't) and use SSE-S3 encryption. Terraform doesn't manage the staging buckets, so neither is set
+automatically. SSE-KMS with a customer managed key is not supported out of the box: the S3 Files staging role
+(`pds-nucleus-s3files-staging-*`) has no KMS permissions, so that key's policy would have to allow the role `kms:Decrypt`. The config
+buckets are created by Terraform with versioning and S3's default SSE-S3 encryption.
 
-8. PDS Registry (OpenSearch) is accessible from the AWS account which is used to deploy PDS Nucleus)
+8. Docker service is installed and running (Instructions to install Docker: [https://docs.docker.com/engine/install/](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-docker.html))
 
-9. A Cognito User Pool to manage Nucleus users
+9. PDS Registry (OpenSearch) is accessible from the AWS account which is used to deploy PDS Nucleus)
 
-10. A certificate to be used for the ALB Listener facing Airflow UI
+10. A Cognito User Pool to manage Nucleus users
+
+11. A certificate to be used for the ALB Listener facing Airflow UI
 
 
 ## Steps to Deploy the PDS Nucleus Baseline System
@@ -140,13 +146,13 @@ Note: A sample `terraform.tfvars` file with placeholder values is available at [
 
       - pds_nucleus_opensearch_url : OpenSearch URL to be used with Harvest tool
       - pds_nucleus_opensearch_registry_names : List of Node specific OpenSearch registry names (E.g.: ["pds-nucleus-sbn-registry", "pds-nucleus-img-registry"])
-      - pds_nucleus_opensearch_credential_relative_url : Opensearch Credential URL (E.g.: "http://<IP ADDRESS>/AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")
+      - pds_nucleus_opensearch_credential_relative_url : Opensearch Credential URL (E.g.: "http://169.254.170.2$${AWS_CONTAINER_CREDENTIALS_RELATIVE_URI}"; `$$` escapes `$` for Terraform)
       - pds_nucleus_opensearch_collection_arns : List of Node specific OpenSearch Collection ARNs (E.g.: ["arn:aws:aoss:us-west-2:12345678:collection/abcdefgh", "arn:aws:aoss:us-west-2:12345678:collection/abcdefgh"])
       - pds_nucleus_opensearch_cognito_identity_pool_ids : List of Node specific OpenSearch Cognito Identity Pool IDs (E.g.: ["us-west-2:12345-abcd-abcd-abcd-1234abcdef", "us-west-2:12345-abcd-abcd-abcd-1234abcdef"])
       - pds_nucleus_harvest_replace_prefix_with_list : List of harvest replace-with strings, one per data source (E.g.: ["https://example.pds.nasa.gov/data/store/node1", "https://example.pds.nasa.gov/data/store/node1", "https://example.pds.nasa.gov/data/store/node2", "https://example.pds.nasa.gov/data/store/node2"])
-      - pds_nucleus_harvest_replace_prefix_list : List of EFS path prefixes to replace in harvest config, one per data source (E.g.: ["/mnt/data/pds-node1-staging", "/mnt/data/pds-node1-staging", "/mnt/data/pds-node2-staging", "/mnt/data/pds-node2-staging"])
+      - pds_nucleus_harvest_replace_prefix_list : List of mount path prefixes to replace in harvest config, one per data source. Each is /mnt/data/<staging bucket name>, where the staging bucket is mounted, so it must match pds_nucleus_staging_bucket_name_postfix (E.g., with postfix staging-dev: ["/mnt/data/pds-node1-staging-dev", "/mnt/data/pds-node1-staging-dev", "/mnt/data/pds-node2-staging-dev", "/mnt/data/pds-node2-staging-dev"])
 
-    - pds_registry_loader_harvest_version : Docker image version tag for nasapds/registry-loader (E.g.: "1.3.2", "latest")
+    - pds_registry_loader_harvest_version : Git ref (branch, tag or commit SHA) of NASA-PDS/registry-loader to build the ECR image from (E.g.: "main", "v1.2.0"). Terraform resolves it to a commit SHA at plan time and rebuilds the image when that commit changes, so a branch is followed automatically; use a tag or SHA for a fixed build.
     - pds_validate_version : Docker image version tag for nasapds/validate (E.g.: "latest")
     - airflow_env_name: Name of the Nucleus Airflow environment (E.g.: "pds-nucleus-airflow-env")
     - mwaa_dag_s3_bucket_name : S3 Bucket name to keep Airflow DAG files (E.g.: pds-nucleus-airflow-dags-bucket-mcp-test)
