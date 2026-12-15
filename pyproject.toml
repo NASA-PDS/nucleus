@@ -1,8 +1,6 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools >= 46.4.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
-[project]
-name = "nucleus-docs"
-version = "0.1.0"
-description = "Placeholder for roundup-action"
+[tool.black]
+line-length = 120
