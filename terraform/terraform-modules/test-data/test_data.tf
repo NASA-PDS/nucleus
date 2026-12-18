@@ -89,6 +89,51 @@ resource "aws_s3_object" "pds_nucleus_s3_backlog_processor_dag_file" {
 }
 
 #-----------------------------------------------
+# PDS Nucleus Backlog Feeder DAG
+#-----------------------------------------------
+
+# Triggers the backlog processor DAG one prefix at a time, from a prefix list
+# kept in an Airflow Variable, while the validate-and-harvest queue has room.
+# One per data source. New DAGs start paused in MWAA, so a feeder does nothing
+# until someone creates its Variable and unpauses it.
+data "template_file" "pds-nucleus-backlog-feeder-dag-template" {
+  count    = length(var.pds_data_source_names)
+  template = file("terraform-modules/test-data/dags/template-${var.pds_nucleus_backlog_feeder_dag_file_name}")
+  vars = {
+    pds_node_name                            = var.pds_data_source_node_names[count.index]
+    pds_data_source_name                     = var.pds_data_source_names[count.index]
+    pds_nucleus_backlog_feeder_dag_id        = "${var.pds_data_source_node_names[count.index]}_${var.pds_data_source_names[count.index]}-${var.pds_nucleus_backlog_feeder_dag_id}"
+    pds_nucleus_s3_backlog_processor_dag_id  = "${var.pds_data_source_node_names[count.index]}_${var.pds_data_source_names[count.index]}-${var.pds_nucleus_s3_backlog_processor_dag_id}"
+    pds_validate_and_harvest_dag_id          = "${var.pds_data_source_node_names[count.index]}_${var.pds_data_source_names[count.index]}-pds-validate-and-harvest"
+    pds_nucleus_backlog_feeder_variable_name = "pds_nucleus_backlog_feeder_${lower(var.pds_data_source_node_names[count.index])}_${lower(var.pds_data_source_names[count.index])}"
+    aws_region                               = var.region
+  }
+}
+
+# Create a Backlog Feeder DAG file for each data source
+resource "local_file" "pds-nucleus-backlog-feeder-dag-file" {
+  count    = length(var.pds_data_source_names)
+  content  = data.template_file.pds-nucleus-backlog-feeder-dag-template[count.index].rendered
+  filename = "terraform-modules/test-data/dags/${var.pds_data_source_node_names[count.index]}_${var.pds_data_source_names[count.index]}-${var.pds_nucleus_backlog_feeder_dag_file_name}"
+}
+
+# Create an S3 object for the Backlog Feeder DAG file of each data source
+resource "aws_s3_object" "pds_nucleus_backlog_feeder_dag_file" {
+  count       = length(var.pds_data_source_names)
+  bucket      = var.mwaa_dag_s3_bucket_name
+  key         = "dags/${var.pds_data_source_node_names[count.index]}/${var.pds_data_source_node_names[count.index]}_${var.pds_data_source_names[count.index]}-${var.pds_nucleus_backlog_feeder_dag_file_name}"
+  acl         = "private"
+  source      = local_file.pds-nucleus-backlog-feeder-dag-file[count.index].filename
+  source_hash = md5(data.template_file.pds-nucleus-backlog-feeder-dag-template[count.index].rendered)
+
+  tags = var.tags
+
+  depends_on = [
+    local_file.pds-nucleus-backlog-feeder-dag-file,
+  ]
+}
+
+#-----------------------------------------------
 # PDS Validate and Harvest DAG (no archive)
 #-----------------------------------------------
 

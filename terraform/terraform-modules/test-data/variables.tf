@@ -61,6 +61,18 @@ variable "pds_nucleus_s3_backlog_processor_dag_id" {
   type        = string
 }
 
+variable "pds_nucleus_backlog_feeder_dag_file_name" {
+  description = "PDS Nucleus Backlog Feeder DAG File Name"
+  type        = string
+  default     = "pds-nucleus-backlog-feeder.py"
+}
+
+variable "pds_nucleus_backlog_feeder_dag_id" {
+  description = "PDS Nucleus Backlog Feeder DAG ID (prefixed with <node>_<data source>-)"
+  type        = string
+  default     = "pds-nucleus-backlog-feeder"
+}
+
 variable "pds_nucleus_default_airflow_dag_id" {
   description = "PDS Nucleus Default DAG ID"
   default     = "pds-validate-and-harvest"
