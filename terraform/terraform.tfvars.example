@@ -56,3 +56,8 @@ tag_venue     = "pds-cds-dev"           # Environment (pds-cds-dev, pds-cds-prod
 tag_component = "nucleus"               # Component name
 tag_cicd      = "iac"                   # Deployment method (iac, cd, etc.)
 tag_managedby = "example.user@example.com"  # PDS Team Email
+
+# Alerts (module.alerts). Each address gets an SNS confirmation email.
+# alert_email_addresses           = ["someone@example.com"]
+# file_save_queue_max_age_seconds = 86400 # 1 day
+# monthly_budget_limit_usd        = 7000  # 0 turns the budget off

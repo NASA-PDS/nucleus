@@ -436,3 +436,32 @@ variable "pds_nucleus_default_airflow_dag_id" {
   default     = "pds-validate-and-harvest"
   type        = string
 }
+
+variable "alert_email_addresses" {
+  description = "Email addresses that get Nucleus alerts (DLQ, file-save queue age, cost). Each must confirm the SNS subscription email."
+  type        = list(string)
+  default     = []
+}
+
+variable "file_save_queue_max_age_seconds" {
+  description = "Alert when the oldest message in a file-save queue is older than this. The queue keeps messages 4 days (345600 s)."
+  type        = number
+  default     = 86400 # 1 day
+
+  validation {
+    condition     = var.file_save_queue_max_age_seconds > 0 && var.file_save_queue_max_age_seconds < 345600
+    error_message = "file_save_queue_max_age_seconds must be above 0 and below the 4-day queue retention (345600)."
+  }
+}
+
+variable "monthly_budget_limit_usd" {
+  description = "Monthly cost budget in USD for budget_services. Emails at 80% of actual and 100% of forecast cost. 0 turns the budget off."
+  type        = number
+  default     = 0
+}
+
+variable "budget_services" {
+  description = "Cost Explorer service names the budget counts. Empty counts the whole account."
+  type        = list(string)
+  default     = ["Amazon Elastic File System", "Amazon Elastic Container Service"]
+}

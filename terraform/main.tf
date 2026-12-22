@@ -272,3 +272,18 @@ module "cognito-auth" {
 output "pds_nucleus_airflow_ui_urls" {
   value = nonsensitive(module.cognito-auth.pds_nucleus_airflow_ui_urls)
 }
+
+# Email alerts: DLQ not empty, file-save queue backing up, monthly cost.
+# No dependencies on other modules, so it can be applied on its own:
+#   terraform apply -target=module.alerts
+module "alerts" {
+  source = "./terraform-modules/alerts"
+
+  pds_data_source_names           = var.pds_data_source_names
+  pds_data_source_node_names      = var.pds_data_source_node_names
+  alert_email_addresses           = var.alert_email_addresses
+  file_save_queue_max_age_seconds = var.file_save_queue_max_age_seconds
+  monthly_budget_limit_usd        = var.monthly_budget_limit_usd
+  budget_services                 = var.budget_services
+  tags                            = local.default_tags
+}
